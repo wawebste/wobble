@@ -1,0 +1,77 @@
+# Wobbly Pencil
+
+A draw-and-guess party game for tablets. One tablet hosts, the others join with a 4-letter code or by scanning a QR code. It is a plain website, so GitHub Pages can host it for free.
+
+## Put it on GitHub
+
+1. Create a new **public** repository on GitHub.
+2. Choose **Add file > Upload files** and drag in everything from this folder, not the folder itself. `index.html` must sit at the top level.
+3. Go to **Settings > Pages**. Under **Branch**, pick `main` and `/ (root)`, then **Save**.
+4. After a minute or two the page shows your address, such as `https://yourname.github.io/your-repo/`.
+
+## Play
+
+1. Open the address on the host's tablet, type a name and tap **Host a game**.
+2. On each other tablet, scan the QR code, or open the same address and type the room code.
+3. Pick word lists, drawing tools and rules on the host's tablet, then tap **Start game**.
+
+Keep the game open and in front on the host's tablet, because it runs the clock and the scores. If it closes, reopen the site there and tap **Resume it**.
+
+**Points, typed guesses:** first right answer 3, second 2, everyone after that 1. The drawer gets 2 when anyone gets it.
+**Points, out loud:** the person who got it gets 3 and the drawer gets 2.
+**Teams:** one team point per right answer.
+
+## Avatars
+
+Tap the face on the home screen, or your own face in the lobby, to change it. Pick a head, eyes, mouth, hair or hat, extras and background, or draw on it with **Draw on it**. **Start from blank** there gives you an empty square to draw your own from scratch. Each tablet remembers its avatar. During the game, the whole screen takes the background color of whoever is drawing.
+
+## Leaderboard
+
+Every finished game adds to the leaderboard: wins, total points, best game and games played, for all time or just today. A game where nobody scores isn't counted. People are matched by name, so use the same name each time.
+
+GitHub Pages can't store data, so the scores live on the tablets. When a tablet joins a room, the host sends it the leaderboard, and it gets an update after each game. Host from the same tablet when you can. If a different one hosts, pick one that was in the last game so it has the full history. Clearing a tablet's browser data erases its copy.
+
+To start over, open **Leaderboard** and tap **Clear the leaderboard** on the host's tablet. Tablets in the room clear those games too.
+
+## Make it yours
+
+Most things are in the host's screen: word lists, tools, colors, brush sizes, paper, stamps, game name, room color and rules. Changes save on that tablet.
+
+To make them the default for every tablet, open **Save and share**, tap **Download setup.json**, and upload that file to the repository over the old one. A tablet that already has its own saved changes keeps them until you tap **Go back to the site's setup** there.
+
+You can also edit `setup.json` by hand. Write `couch|sofa` to accept either answer; the first one is shown to the drawer.
+
+| File | What it does |
+| --- | --- |
+| `setup.json` | Default word lists, drawing kit, name and rules |
+| `style.css` | Colors, fonts and layout |
+| `draw.js` | Drawing tools and toolbar |
+| `avatar.js` | Avatar parts and colors |
+| `game.js` | Turns, scoring, answer checking |
+| `app.js` | Screens and connections |
+
+## How tablets connect
+
+The tablets talk directly to each other. A free public service (PeerJS) introduces them, so every tablet needs internet access when it joins. Names, guesses and drawings are not stored on a server.
+
+If a tablet can't join:
+
+- Put every tablet on the same Wi-Fi. Guest, school and office networks often block tablets from reaching each other.
+- Turn off any VPN.
+- Use a current Chrome, Silk, Safari or Edge.
+
+Anyone who has the site address and a room code can join, so use **Lock room** once everyone is in.
+
+### Your own connection server (optional)
+
+To use your own PeerJS server or a TURN relay for difficult networks, add this in `index.html` above the line that loads `app.js`:
+
+```html
+<script>
+  window.PEER_OPTIONS = { host: 'your-server.example', port: 443, secure: true, path: '/' };
+</script>
+```
+
+## Credits
+
+Includes PeerJS (MIT), qrcode-generator (MIT), and the fonts Bagel Fat One and Gabarito (SIL Open Font License).
