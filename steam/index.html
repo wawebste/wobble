@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wobbly Pencil on your TV</title>
+<link rel="icon" href="icon.png"><link rel="stylesheet" href="../style.css">
+<style>
+main { max-width: 820px; margin: 0 auto; padding: 48px 20px 60px; } h1 { font-size: clamp(42px, 8vw, 72px); margin-bottom: 12px; } main > p { font-size: 21px; margin-bottom: 26px; max-width: 40em; }
+.panel { margin-bottom: 18px; } h2 { margin-bottom: 14px; } ol { padding-left: 26px; display: grid; gap: 12px; } li::marker { font-weight: 800; }
+.cmd { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; } code { flex: 1 1 340px; background: var(--wash); border-radius: 14px; padding: 14px 16px; font: 15px/1.4 ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; }
+</style>
+</head>
+<body>
+<main>
+<h1>Play on your TV</h1>
+<p>Turn a Steam Deck or Steam Machine into the big screen. It shows the drawing, the clock and the scores while everyone plays on tablets.</p>
+<section class="panel"><h2>Set it up once</h2><ol>
+<li>On the Steam device, press the Steam button, then choose <b>Power</b> and <b>Switch to Desktop</b>.</li>
+<li>Open <b>Konsole</b> from the application menu.</li>
+<li>Paste this line and press Enter. It installs Google Chrome if you don’t have it.
+<div class="cmd"><code id="cmd"></code><button class="btn main" id="copy" type="button">Copy</button></div></li>
+<li>When it finishes, open <b>Return to Gaming Mode</b> on the desktop.</li></ol></section>
+<section class="panel"><h2>Each time you play</h2><ol>
+<li>Tap <b>Host a game</b> on a tablet.</li>
+<li>On the TV, open your Steam library, go to <b>Non-Steam</b> and start <b>Wobbly Pencil TV</b>.</li>
+<li>Enter the room code with the controller: up and down change the letter, right moves on. Choose <b>Show the game</b>.</li>
+<li>Everyone else can scan the code on the TV to join.</li></ol></section>
+<section class="panel"><h2>Any other TV or computer</h2><p>Open <a id="tv" href="../?tv">the TV display</a> in a web browser and make it full screen.</p></section>
+</main>
+<script>
+var site = location.origin + location.pathname.replace(/steam\/[^/]*$/, ''), usual = site === 'https://wawebste.github.io/wobble/';
+var cmd = 'curl -fsSL ' + site + 'steam/install.sh | bash' + (usual ? '' : ' -s -- ' + site), box = document.getElementById('cmd'); box.textContent = cmd;
+document.getElementById('copy').onclick = function () { var b = this; function done() { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 2000); }
+  if (navigator.clipboard) navigator.clipboard.writeText(cmd).then(done, pick); else pick();
+  function pick() { getSelection().selectAllChildren(box); b.textContent = 'Press Ctrl+C'; } };
+</script>
+</body>
+</html>

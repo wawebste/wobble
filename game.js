@@ -34,8 +34,9 @@
       this.setup = setup; this.out = out;
       Object.assign(this, {
         players: [], nextId: 1, phase: 'lobby', round: 0, queue: [], drawer: null, word: null, options: [], cat: '',
-        left: 0, paused: false, pausedBy: null, shown: [], result: null, turn: 0, used: [], teamScore: [0, 0], teamTurn: [0, 0], locked: false, hostId: null, banned: []
+        left: 0, paused: false, pausedBy: null, shown: [], result: null, turn: 0, used: [], teamScore: [0, 0], teamTurn: [0, 0], locked: false, hostId: null, banned: [], knownTvs: []
       });
+      this.viewers = [];   // TVs that only watch: they see what guessers see and have no seat
       this.steps = new Draw.Steps();
       if (saved) {
         Object.assign(this, saved.data); this.steps.ops = saved.ops;
@@ -45,13 +46,13 @@
       this.at = Date.now();
     }
     snapshot() {
-      const { setup, out, steps, at, onEnd, ...data } = this;
+      const { setup, out, steps, at, onEnd, viewers, ...data } = this;
       return { data, ops: steps.ops };
     }
     get rules() { return this.setup.rules; }
     player(id) { return this.players.find(p => p.id === id); }
     online() { return this.players.filter(p => p.online); }
-    everyone(fn) { this.online().forEach(p => { if (p.id !== this.hostId) fn(p.id); }); fn(this.hostId); }
+    everyone(fn) { this.online().forEach(p => { if (p.id !== this.hostId) fn(p.id); }); this.viewers.forEach(id => fn(id)); fn(this.hostId); }
     push() { this.everyone(id => this.out(id, this.view(id))); }
     note(id, text, sound) { this.out(id, { t: 'note', text, sound }); }
     /* faces are sent only when they change, because doodled ones can be big */
@@ -62,7 +63,7 @@
       const s = this.setup, mine = id !== null && id === this.drawer, reveal = this.phase === 'reveal';
       return {
         t: 'state', phase: this.phase, title: s.title, accent: s.accent, you: id, drawer: this.drawer, kit: s.kit, rules: s.rules,
-        players: this.players.map(({ token, av, ...p }) => p), round: this.round, left: this.left, paused: this.paused, pausedBy: this.pausedBy, locked: this.locked,
+        players: this.players.map(({ token, av, ...p }) => p), round: this.round, left: this.left, paused: this.paused, pausedBy: this.pausedBy, locked: this.locked, tvs: this.viewers.length,
         teamScore: this.teamScore, cat: s.rules.showCategory && this.phase === 'draw' || mine || reveal ? this.cat : '',
         word: this.word && (reveal || (mine && this.phase === 'draw')) ? Pics.label(this.word) : null,
         mask: this.phase === 'draw' ? this.mask() : null, options: mine && this.phase === 'pick' ? this.options.map(o => Pics.label(o.w)) : null,
@@ -90,7 +91,17 @@
       p.token = token; p.online = true; p.av = Avatar.clean(av || p.av);
       return { player: p };
     }
-    offline(id) { const p = this.player(id); if (p && p.online) { p.online = false; if (this.paused && this.phase === 'pick' && this.pausedBy === id && id !== this.hostId) this.paused = false; this.push(); } }
+    watch(token) {
+      const id = 'tv-' + token.slice(0, 40);
+      if (this.locked && !this.knownTvs.includes(id)) return { error: 'The host has locked this room.' };
+      if (!this.viewers.includes(id)) { if (this.viewers.length >= 4) return { error: 'This room already has 4 TVs.' }; this.viewers.push(id); }
+      if (!this.knownTvs.includes(id)) this.knownTvs.push(id);
+      return { player: { id } };
+    }
+    offline(id) {
+      if (this.viewers.includes(id)) { this.viewers = this.viewers.filter(v => v !== id); this.push(); return; }
+      const p = this.player(id); if (p && p.online) { p.online = false; if (this.paused && this.phase === 'pick' && this.pausedBy === id && id !== this.hostId) this.paused = false; this.push(); }
+    }
     remove(id) {
       const p = this.player(id); if (!p) return;
       this.players = this.players.filter(q => q !== p); this.queue = this.queue.filter(q => q !== id);

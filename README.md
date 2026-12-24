@@ -35,6 +35,28 @@ GitHub Pages can't store data, so the scores live on the tablets. When a tablet 
 
 To start over, open **Leaderboard** and tap **Clear the leaderboard** on the host's tablet. Tablets in the room clear those games too.
 
+## Show it on a TV
+
+A TV can show the drawing, the clock and the scores while everyone plays on tablets. It only watches: it takes no seat, can't guess, and never receives the secret word. Up to 4 screens can watch one room.
+
+**Steam Deck or Steam Machine:** open `https://wawebste.github.io/wobble/steam/` for the steps. In short, switch to Desktop Mode, open Konsole and run:
+
+```
+curl -fsSL https://wawebste.github.io/wobble/steam/install.sh | bash
+```
+
+This installs Google Chrome from Flathub if it isn't there, lets it read your controllers, and adds **Wobbly Pencil TV** to your Steam library. Then, in Gaming Mode:
+
+1. Start **Wobbly Pencil TV** from **Non-Steam** in your library.
+2. Enter the room code from the host's tablet with the controller. Up and down change the letter, right moves on.
+3. Choose **Show the game**. Press B later to switch to another room.
+
+If the controller does nothing, open its settings for Wobbly Pencil TV and pick a **Gamepad** layout. If the screen goes dark during a game, lengthen the dim and sleep times in the Steam device's settings. For library artwork, use the pictures saved in `Pictures/Wobbly Pencil`.
+
+To remove it, run the same command with ` -s -- --remove` added after `bash`.
+
+**Any other TV or computer:** open the game's address with `?tv` on the end in a web browser.
+
 ## Make it yours
 
 Most things are in the host's screen: word lists, tools, colors, brush sizes, paper, stamps, game name, room color and rules. Changes save on that tablet.
@@ -53,6 +75,7 @@ The person choosing a word sees a small drawing next to it. All the built-in wor
 | `style.css` | Colors, fonts and layout |
 | `draw.js` | Drawing tools and toolbar |
 | `avatar.js` | Avatar parts and colors |
+| `steam/` | SteamOS installer, setup page and artwork |
 | `pics.js`, `pics/` | The drawings shown beside words |
 | `game.js` | Turns, scoring, answer checking |
 | `app.js` | Screens and connections |

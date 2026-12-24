@@ -12,6 +12,8 @@
     set(k, v, area) { try { (area || localStorage).setItem('wobbly.' + k, JSON.stringify(v)); } catch (_) {} },
     del(k) { try { localStorage.removeItem('wobbly.' + k); } catch (_) {} }
   };
+  const TV = new URLSearchParams(location.search).has('tv');   // this screen only shows the game (see tvScreen)
+  let zoom = 1;
   const TEAM = ['Red', 'Blue'], reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function h(tag, props, ...kids) {
@@ -53,7 +55,8 @@
   document.addEventListener('visibilitychange', () => { if (lockWanted) keepAwake(); });
   const setVh = () => {
     const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight, typing = document.activeElement && document.activeElement.matches('.guessform input');
-    document.documentElement.style.setProperty('--vh', vh + 'px'); document.body.classList.toggle('kb', !!typing && vh < screen.height * 0.62 && vh < 620);
+    if (TV) { zoom = Math.max(1, Math.min(vh / 720, window.innerWidth / 1180)); document.body.style.zoom = zoom; }   // sized to read from the couch
+    document.documentElement.style.setProperty('--vh', vh / zoom + 'px'); document.body.classList.toggle('kb', !!typing && vh < screen.height * 0.62 && vh < 620);
   };
   setVh(); window.addEventListener('resize', setVh); if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { setVh(); window.scrollTo(0, 0); });
 
@@ -127,12 +130,12 @@
         c.heard = Date.now();
         if (!m || typeof m !== 'object') return;
         if (m.t === 'join') {
-          const r = A.game.join(String(m.token), m.name, m.av);
+          const r = m.view ? A.game.watch(String(m.token)) : A.game.join(String(m.token), m.name, m.av);
           if (r.error) { c.send({ t: 'refused', text: r.error }); setTimeout(() => c.close(), 500); return; }
           const old = A.conns.get(r.player.id); c.pid = r.player.id; A.conns.set(c.pid, c); if (old && old !== c) old.close();
           A.game.faces(); shareBoard(c.pid); A.game.push(); A.game.canvas(c.pid);
         } else if (c.pid && A.conns.get(c.pid) === c) {
-          if (m.t === 'leave') { A.conns.delete(c.pid); if (A.game.phase === 'lobby') A.game.remove(c.pid); else A.game.offline(c.pid); }
+          if (m.t === 'leave') { A.conns.delete(c.pid); if (A.game.phase === 'lobby' && A.game.player(c.pid)) A.game.remove(c.pid); else A.game.offline(c.pid); }
           else if (m.t !== 'hb') A.game.handle(c.pid, m, false);
         }
       });
@@ -152,9 +155,9 @@
   }
 
   function join(code, name) {
-    A.role = 'player'; A.code = code; A.joined = false; store.set('name', name);
+    A.role = 'player'; A.code = code; A.joined = false; if (TV) store.set('tvcode', code); else store.set('name', name);
     history.replaceState(null, '', '#' + code); keepAwake(); connect(name);
-    show(h('div', { class: 'joining' }, Avatar.face(myFace(), 'hop'), h('h1', {}, 'Joining ' + code), h('p', {}, 'This usually takes a few seconds.'), btn('Cancel', '', home)));
+    show(h('div', { class: 'joining' }, !TV && Avatar.face(myFace(), 'hop'), h('h1', {}, (TV ? 'Connecting to ' : 'Joining ') + code), h('p', {}, 'This usually takes a few seconds.'), btn('Cancel', '', home)));
     A.beat = setInterval(() => {
       if (A.conn && A.conn.open) { A.conn.send({ t: 'hb' }); if (Date.now() - A.heard > 12000) retry(name); }
     }, 3000);
@@ -170,12 +173,12 @@
     const peer = A.peer = new Peer(PEER_OPTIONS), mine = () => A.peer === peer;
     A.slow = setTimeout(() => {
       if (!mine()) return;
-      if (A.joined) retry(name); else home('Couldn’t connect to room ' + A.code + '. Put both tablets on the same Wi-Fi and try again.');
+      if (A.joined) retry(name); else home('Couldn’t connect to room ' + A.code + '. Put both devices on the same Wi-Fi and try again.');
     }, 20000);
     peer.on('open', () => {
       if (!mine()) return;
       const c = A.conn = peer.connect(roomId(A.code), { reliable: true });
-      c.on('open', () => { if (mine()) { A.heard = Date.now(); c.send({ t: 'join', token, name, av: myFace() }); } });
+      c.on('open', () => { if (mine()) { A.heard = Date.now(); c.send({ t: 'join', token, name, view: TV, av: TV ? null : myFace() }); } });
       c.on('data', m => { if (mine()) { A.heard = Date.now(); clearTimeout(A.slow); receive(m); } });
       c.on('close', () => { if (mine()) retry(name); });
     });
@@ -313,7 +316,8 @@
           h('form', { class: 'joinrow', onsubmit: go }, h('label', { class: 'lbl' }, 'Room code', code), h('button', { class: 'btn go large' }, 'Join')),
           h('div', { class: 'or' }, 'or'),
           btn('Host a game', 'main large', () => { if (who()) { store.del('room'); host(name.value.trim()); } })),
-        h('button', { type: 'button', class: 'btn', onclick: boardDialog }, ico('cup'), 'Leaderboard'))));
+        h('button', { type: 'button', class: 'btn', onclick: boardDialog }, ico('cup'), 'Leaderboard'),
+        h('a', { class: 'tvlink', href: '?tv' }, 'Show the game on this screen, like a TV'))));
     if (code0 && !name.value) name.focus();
   }
 
@@ -323,7 +327,7 @@
     const screen = v.phase === 'lobby' ? 'lobby' : v.phase === 'end' ? 'end' : 'game';
     if (screen !== A.screen) {
       A.screen = screen; if (A.pad) { A.pad.destroy(); A.pad = null; } document.querySelectorAll('dialog').forEach(d => d.close());
-      ({ lobby: A.role === 'host' ? buildHostLobby : buildGuestLobby, end: endScreen, game: buildGame })[screen]();
+      ({ lobby: TV ? buildTvLobby : A.role === 'host' ? buildHostLobby : buildGuestLobby, end: endScreen, game: buildGame })[screen]();
     }
     const dr = v.players.find(p => p.id === v.drawer); room(screen === 'game' && dr ? faceOf(dr.id).back : v.accent);
     ({ lobby: updateLobby, end: () => {}, game: updateGame })[screen]();
@@ -331,13 +335,17 @@
 
   /* lobby */
   const editFace = () => avatarMaker(av => send({ t: 'avatar', av }));
-  function buildHostLobby() {
-    const url = location.href.split('#')[0] + '#' + A.code, q = qrcode(0, 'M'); q.addData(url); q.make();
+  function roomQr() {
+    const url = location.origin + location.pathname + '#' + A.code, q = qrcode(0, 'M'); q.addData(url); q.make();
     let d = ''; const n = q.getModuleCount(); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += 'M' + x + ' ' + y + 'h1v1h-1z';
     const pic = h('div'); pic.innerHTML = '<svg class="qr" role="img" aria-label="Scan to join" viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges"><path d="' + d + '"/></svg>';
+    return { url, svg: pic.firstChild };
+  }
+  function buildHostLobby() {
+    const { url, svg } = roomQr();
     A.$people = h('section', { class: 'bench', 'aria-label': 'Players' }); A.$start = btn('Start game', 'go large', () => send({ t: 'start' })); A.$why = h('p', { class: 'hint center' }); A.$lock = h('span'); A.$tab = h('div'); A.$tabs = h('div', { class: 'tabs', role: 'tablist' });
     show(h('main', { class: 'lobby' },
-      h('aside', { class: 'panel ticket' }, h('div', { class: 'ticket-code' }, h('p', { class: 'hint' }, 'Room code'), h('div', { class: 'roomcode' }, A.code)), pic.firstChild,
+      h('aside', { class: 'panel ticket' }, h('div', { class: 'ticket-code' }, h('p', { class: 'hint' }, 'Room code'), h('div', { class: 'roomcode' }, A.code)), svg,
         h('p', { class: 'hint ticket-how' }, 'Scan this on each tablet, or open ', h('b', {}, url.split('#')[0].replace(/^https?:\/\//, '')), ' and type the code.'),
         h('div', { class: 'ticket-go' }, A.$start, A.$why, A.$lock)),
       h('div', { class: 'lobby-main' }, A.$people, h('section', { class: 'panel' }, A.$tabs, A.$tab))));
@@ -363,6 +371,7 @@
     if (isHost) {
       const why = A.game.problem(); A.$start.disabled = !!why; A.$why.textContent = why || ''; A.$why.hidden = !why;
       A.$lock.textContent = ''; A.$lock.append(h('button', { type: 'button', class: 'btn small quiet', 'aria-pressed': String(v.locked), onclick: () => send({ t: 'lock' }) }, ico('lock'), v.locked ? 'Room is locked. Unlock' : 'Lock the room'));
+      if (v.tvs) A.$lock.append(h('p', { class: 'hint center' }, v.tvs === 1 ? 'Showing on a TV' : 'Showing on ' + v.tvs + ' TVs'));
     }
   }
 
@@ -498,7 +507,7 @@
       s.n = p.sayN || 0; s.got = p.got; s.pts.textContent = p.score;
       if (A.$seats.children[i] !== s.el) A.$seats.insertBefore(s.el, A.$seats.children[i] || null);
     });
-    if (!reduced) A.seats.forEach((s, id) => { const o = before.get(id); if (!o) return; const r = s.el.getBoundingClientRect(), dx = o.left - r.left, dy = o.top - r.top; if (Math.abs(dx) + Math.abs(dy) > 4) s.el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.3,1.3,.5,1)' }); });
+    if (!reduced) A.seats.forEach((s, id) => { const o = before.get(id); if (!o) return; const r = s.el.getBoundingClientRect(), dx = (o.left - r.left) / zoom, dy = (o.top - r.top) / zoom; if (Math.abs(dx) + Math.abs(dy) > 4) s.el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.3,1.3,.5,1)' }); });
   }
   function updateGame() {
     const v = A.view, me = v.players.find(p => p.id === v.you), dr = v.players.find(p => p.id === v.drawer), mine = v.you !== null && v.you === v.drawer, isHost = A.role === 'host', typed = v.rules.guess === 'type';
@@ -533,7 +542,7 @@
     updateSeats(v, dr);
     /* the box under the seats: leave the text field alone while people type */
     const can = p => p.online && p.id !== v.drawer && (!v.rules.teams || p.team === dr.team), drawing = v.phase === 'draw';
-    const mode = !drawing ? 'none' : !typed && (mine || isHost) ? 'got' + v.players.filter(can).map(p => p.id) : typed && guesser ? 'type' : mine ? 'mine' : !typed && guesser ? 'shout' : me && me.got ? 'done' : me ? 'watch' : 'none';
+    const mode = !drawing ? (TV && !v.locked ? 'tv' : 'none') : !typed && (mine || isHost) ? 'got' + v.players.filter(can).map(p => p.id) : typed && guesser ? 'type' : mine ? 'mine' : !typed && guesser ? 'shout' : me && me.got ? 'done' : me ? 'watch' : TV && !v.locked ? 'tv' : 'none';
     if (mode !== A.$say.dataset.mode || !A.$say.dataset.mode) {
       A.$say.dataset.mode = mode; A.$say.textContent = ''; const pass = btn('Pass this turn', 'small', () => send({ t: 'giveup' }));
       if (mode.startsWith('got')) A.$say.append(h('b', {}, 'Who got it?'), h('div', { class: 'gotlist' }, v.players.filter(can).map(p => h('button', { type: 'button', class: 'gotbtn', 'aria-label': p.name + ' got it', onclick: () => send({ t: 'got', id: p.id }) }, face(p.id), h('span', {}, p.name)))), mine ? pass : '');
@@ -541,6 +550,7 @@
         const box = h('input', { class: 'field', placeholder: 'Type your guess', maxLength: 40, autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: false, enterKeyHint: 'send', 'aria-label': 'Your guess' });
         A.$say.append(h('form', { class: 'guessform', onsubmit: e => { e.preventDefault(); if (box.value.trim()) send({ t: 'guess', text: box.value }); box.value = ''; box.focus(); } }, box, h('button', { class: 'btn go' }, 'Guess')));
       } else if (mode === 'mine') A.$say.append(pass);
+      else if (mode === 'tv') A.$say.append(h('div', { class: 'latecode' }, h('span', {}, 'Join with code'), h('b', {}, A.code)));
       else if (mode !== 'none') A.$say.append(h('p', { class: 'tell' }, { shout: 'Shout out your guess!', done: 'You got it! Keep it secret.', watch: 'The other team is guessing.' }[mode]));
     }
     clock();
@@ -564,11 +574,70 @@
     A.$board = h('section', { class: 'panel stack' }, h('h2', {}, 'Leaderboard'), boardView(false));
     show(h('main', { class: 'results' }, bits, h('section', { class: 'result' }, h('h1', {}, head), h('div', { class: 'podium' }, step(list[1], 2), step(list[0], 1), step(list[2], 3)),
       list.length > 3 && h('ol', { class: 'rest', start: 4 }, list.slice(3).map(p => h('li', {}, h('span', {}, String(place(p))), face(p.id), h('b', { class: 'nm' }, p.name), h('span', { class: 'pts' }, String(p.score))))),
-      A.role === 'host' ? h('div', { class: 'row center' }, btn('Play again', 'go large', () => send({ t: 'start' })), btn('Change words or rules', 'large', () => send({ t: 'lobby' }))) : h('div', { class: 'row center' }, h('p', {}, 'The host can start another game.'), btn('Leave', 'small', leave))), A.$board));
+      A.role === 'host' ? h('div', { class: 'row center' }, btn('Play again', 'go large', () => send({ t: 'start' })), btn('Change words or rules', 'large', () => send({ t: 'lobby' }))) : h('div', { class: 'row center' }, h('p', {}, 'The host can start another game.'), !TV && btn('Leave', 'small', leave))), A.$board));
+  }
+
+  /* ---------- TV display ----------
+     Opened with ?tv on the end of the address. Works with a controller, a remote's arrow keys, a keyboard or a mouse. */
+  const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+  let tvAct = () => {};
+  function tvScreen() {
+    const bye = store.get('bye', sessionStorage); store.set('bye', null, sessionStorage);
+    const start = (location.hash.slice(1).toUpperCase() || store.get('tvcode') || '').split('').filter(c => LETTERS.includes(c)).slice(0, 4);
+    const code = [0, 1, 2, 3].map(i => start[i] || 'A'); let at = 0;
+    const connect = () => join(code.join(''), 'TV');
+    const turn = (i, d) => { at = i; code[i] = LETTERS[(LETTERS.indexOf(code[i]) + d + LETTERS.length) % LETTERS.length]; draw(); };
+    const dials = h('div', { class: 'dials' }), go = btn('Show the game', 'go large', connect); go.tabIndex = -1;
+    function draw() {
+      dials.replaceChildren(...code.map((c, i) => h('div', { class: 'dial' + (i === at ? ' on' : '') },
+        h('button', { type: 'button', tabIndex: -1, 'aria-label': 'Letter ' + (i + 1) + ' back', onclick: () => turn(i, -1) }, '▲'), h('b', {}, c), h('button', { type: 'button', tabIndex: -1, 'aria-label': 'Letter ' + (i + 1) + ' forward', onclick: () => turn(i, 1) }, '▼'))));
+      go.classList.toggle('picked', at === 4);
+    }
+    tvAct = k => {
+      if (k === 'left') at = Math.max(0, at - 1); else if (k === 'right') at = Math.min(4, at + 1);
+      else if ((k === 'up' || k === 'down') && at < 4) return turn(at, k === 'up' ? -1 : 1);
+      else if (k === 'down' || k === 'up') return;
+      else if (k === 'ok') { if (at === 4) return connect(); at++; } else if (k === 'back') at = Math.max(0, at - 1);
+      else if (k === 'start') return connect();
+      else if (LETTERS.includes(k) && k.length === 1) { if (at > 3) at = 0; code[at++] = k; }
+      draw();
+    };
+    room(setup.accent); draw();
+    show(h('main', { class: 'tvstart' }, h('h1', {}, setup.title), h('p', {}, 'Enter the room code from the host’s tablet'), bye && h('p', { class: 'panel alert', role: 'alert' }, bye), dials, go,
+      h('div', { class: 'keys' }, h('span', {}, h('kbd', {}, '▲▼'), 'Change letter'), h('span', {}, h('kbd', {}, '◀▶'), 'Move'), h('span', {}, h('kbd', {}, 'A'), 'Next'))));
+  }
+  function buildTvLobby() {
+    const { url, svg } = roomQr(); A.$people = h('section', { class: 'bench', 'aria-label': 'Players' });
+    show(h('main', { class: 'tvlobby' }, h('aside', { class: 'panel' }, svg, h('div', { class: 'roomcode' }, A.code)),
+      h('div', {}, h('h1', {}, 'Come and play!'), h('p', {}, 'Scan the code, or open ', h('b', {}, url.split('#')[0].replace(/^https?:\/\//, '')), ' and type ', h('b', {}, A.code), '.'), A.$people)));
+  }
+  function tvLeave() {
+    if (A.role !== 'player') return;
+    const d = dialog(h('div', { class: 'stack center' }, h('h2', {}, 'Stop showing this room?'), h('div', { class: 'row center' }, btn('Stop (A)', 'main large', () => stop()), btn('Keep watching (B)', 'large', () => d.close()))));
+    const stop = () => { send({ t: 'leave' }); setTimeout(home, 250); }, was = tvAct;
+    tvAct = k => { if (k === 'ok') stop(); else if (k === 'back') d.close(); }; d.addEventListener('close', () => { tvAct = was; });
+  }
+  if (TV) {
+    document.body.classList.add('tv');
+    try { audio = new (window.AudioContext || window.webkitAudioContext)(); audio.resume().catch(() => {}); } catch (_) {}
+    const press = k => { if (audio && audio.state === 'suspended') audio.resume().catch(() => {}); if (A.role === 'player' && k === 'back' && !document.querySelector('dialog')) tvLeave(); else if (!A.role || document.querySelector('dialog')) tvAct(k); };
+    const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'ok', ' ': 'ok', Escape: 'back', Backspace: 'back' };
+    window.addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = KEYS[e.key] || (/^[a-z]$/i.test(e.key) ? e.key.toUpperCase() : null); if (k) { e.preventDefault(); press(k); } });
+    const PADS = { 0: 'ok', 1: 'back', 9: 'start', 12: 'up', 13: 'down', 14: 'left', 15: 'right' }; let held = null, next = 0;
+    setInterval(() => {
+      let k = null;
+      for (const g of navigator.getGamepads ? navigator.getGamepads() : []) {
+        if (!g || k) continue;
+        for (const b in PADS) if (g.buttons[b] && g.buttons[b].pressed) k = PADS[b];
+        const [x, y] = g.axes; if (!k && Math.abs(x) > 0.6) k = x < 0 ? 'left' : 'right'; if (!k && Math.abs(y) > 0.6) k = y < 0 ? 'up' : 'down';
+      }
+      const now = Date.now();
+      if (k !== held) { held = k; next = now + 420; if (k) press(k); } else if ((k === 'up' || k === 'down') && now > next) { next = now + 120; press(k); }
+    }, 30);
   }
 
   window.addEventListener('beforeunload', e => { if (A.role === 'host' && A.view && A.view.phase !== 'lobby' && A.view.phase !== 'end') { e.preventDefault(); e.returnValue = ''; } });
-  window.addEventListener('hashchange', () => { if (!A.role) homeScreen(); });
-  loadSetup().then(() => { theme(setup.accent, setup.title); homeScreen(); });
+  window.addEventListener('hashchange', () => { if (!A.role && !TV) homeScreen(); });
+  loadSetup().then(() => { theme(setup.accent, setup.title); if (TV) tvScreen(); else homeScreen(); });
   window.__app = A;
 })();
