@@ -65,9 +65,10 @@
     const r = s.rules || {}, k = s.kit || {}, hex = c => /^#[0-9a-f]{6}$/i.test(c), num = (v, d, lo, hi) => Number.isFinite(+v) && v != null ? Math.max(lo, Math.min(hi, Math.round(+v))) : d;
     const list = (v, d, ok) => { const a = Array.isArray(v) ? [...new Set(v.filter(ok))] : d; return a.length ? a : d; };
     return {
+      v: 2,   // older saved settings used 3 words as the default
       title: String(s.title || 'Wobbly Pencil').slice(0, 30), accent: hex(s.accent) ? s.accent : '#ffc928',
       rules: {
-        rounds: num(r.rounds, 3, 1, 10), seconds: num(r.seconds, 90, 15, 600), choices: num(r.choices, 3, 1, 5), guess: r.guess === 'aloud' ? 'aloud' : 'type',
+        rounds: num(r.rounds, 3, 1, 10), seconds: num(r.seconds, 90, 15, 600), choices: !s.v && +r.choices === 3 ? 5 : num(r.choices, 5, 1, 5), pictures: r.pictures !== false, guess: r.guess === 'aloud' ? 'aloud' : 'type',
         teams: !!r.teams, hints: r.hints !== false, hostPlays: r.hostPlays !== false, showCategory: r.showCategory !== false
       },
       kit: {
@@ -200,6 +201,7 @@
 
   /* ---------- faces ---------- */
   const ICONS = {
+    pause: 'M8 5v14M16 5v14', play: 'M7 4l12 8-12 8z',
     sound: 'M4 9v6h4l5 4V5L8 9zM16.5 8.500a5 5 0 0 1 0 7M19 6a8.500 8.500 0 0 1 0 12', mute: 'M4 9v6h4l5 4V5L8 9zM17 9l5 6M22 9l-5 6', menu: 'M5 12h.01M12 12h.01M19 12h.01', door: 'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
     cup: 'M7 4h10v6a5 5 0 0 1-10 0zM7 6H3.500q0 5 4 5M17 6h3.500q0 5-4 5M12 15v4M8 20h8', pencil: TOOLS.pen.icon, dice: 'M5 5h14v14H5zM9 9h.01M15 15h.01M12 12h.01', x: 'M6 6l12 12M18 6L6 18', swap: 'M4 8h14l-4-4M20 16H6l4 4', check: 'M5 13l4.500 4.500L19 7', lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3'
   };
@@ -393,7 +395,7 @@
       if (!n) { name.focus(); return toast('Give the list a name.'); } if (!w.length) { words.focus(); return toast('Add at least one word.'); }
       if (cat) { cat.name = n; cat.words = w; } else setup.categories.unshift({ name: n, on: true, words: w });
       d.close(); changed();
-    } }, h('h2', {}, cat ? 'Edit word list' : 'New word list'), h('label', { class: 'lbl' }, 'Name', name), h('label', { class: 'lbl' }, 'Words', words), h('div', { class: 'row' }, count, h('span', { class: 'hint' }, 'To accept two answers, write couch|sofa.')),
+    } }, h('h2', {}, cat ? 'Edit word list' : 'New word list'), h('label', { class: 'lbl' }, 'Name', name), h('label', { class: 'lbl' }, 'Words', words), h('div', { class: 'row' }, count, h('span', { class: 'hint' }, 'To accept two answers, write couch|sofa. To choose a word’s picture, add an emoji after it, like Grandma 👵.')),
       h('details', {}, h('summary', { style: { fontWeight: '700', padding: '8px 0', cursor: 'pointer' } }, 'Stuck for ideas? Get an AI to write the list'),
         h('div', { class: 'stack' }, h('label', { class: 'lbl' }, 'Theme', theme), prompt, h('div', { class: 'row' }, btn('Copy this request', 'small', async () => { try { await navigator.clipboard.writeText(prompt.value); } catch (_) { prompt.focus(); prompt.select(); document.execCommand('copy'); } toast('Copied. Paste it into Claude or another chatbot.'); }), h('span', { class: 'hint' }, 'Then paste its answer into Words above.')))),
       h('div', { class: 'row' }, h('button', { class: 'btn main' }, 'Save list'), btn('Cancel', '', () => d.close()), h('span', { class: 'grow' }),
@@ -437,7 +439,8 @@
       opt('Teams', 'Red against Blue. Only the drawer’s team guesses.', yn('teams')),
       opt('Seconds per drawing', '', seg(r.seconds, near(r.seconds, [30, 60, 90, 120, 180]), v => { r.seconds = v; })),
       opt('Rounds', 'Everyone draws once per round.', seg(r.rounds, near(r.rounds, [1, 2, 3, 5]), v => { r.rounds = v; })),
-      opt('Words to choose from', '', seg(r.choices, near(r.choices, [1, 2, 3]), v => { r.choices = v; })),
+      opt('Words to choose from', '', seg(r.choices, near(r.choices, [1, 2, 3, 5]), v => { r.choices = v; })),
+      opt('Pictures beside words', 'Helps children who can’t read yet choose what to draw.', yn('pictures')),
       opt('Letter hints', 'Shows a letter at half time and another near the end.', yn('hints')),
       opt('Show the word list’s name', 'Guessers see “Animals”, for example.', yn('showCategory')),
       opt('This tablet plays too', 'Turn off to use it as a scoreboard, such as on a TV.', seg(r.hostPlays, [[true, 'On'], [false, 'Off']], v => {
@@ -469,6 +472,11 @@
     const v = A.view, act = (t, m, cls) => btn(t, cls || '', () => { d.close(); send({ t: m }); });
     const d = dialog(h('div', { class: 'stack' }, h('div', { class: 'row between' }, h('h2', {}, 'Room ' + A.code), iconBtn('x', 'Close', () => d.close(), 'plain')), h('p', { class: 'hint' }, v.locked ? 'The room is locked, so nobody new can join.' : 'Late players can still join with this code.'),
       act(v.paused ? 'Resume the game' : 'Pause the game', 'pause', 'main'), act(v.phase === 'reveal' ? 'Next turn now' : 'Skip this turn', 'skip'), act(v.locked ? 'Unlock the room' : 'Lock the room', 'lock'), act('End game and show scores', 'finish', 'danger')));
+  }
+  /* the small drawing on a word card: one or two files from the pics folder */
+  function picture(codes) {
+    const ok = (Array.isArray(codes) ? codes : []).filter(c => /^[\w-]{2,40}$/.test(c)).slice(0, 2); if (!ok.length) return null;
+    return h('span', { class: 'pic' + (ok.length > 1 ? ' two' : '') }, ok.map(c => h('img', { src: 'pics/' + c + '.svg', alt: '', draggable: false, onerror: e => { const box = e.target.parentNode; e.target.remove(); if (box && !box.children.length) box.remove(); } })));
   }
   function wordSlots(mask) {
     const box = h('div', { class: 'slots', 'aria-label': 'Hidden word, ' + mask.replace(/[^_\p{L}\p{N}]/gu, '').length + ' letters', role: 'img' }); box.style.setProperty('--n', Math.max(8, [...mask].length));
@@ -507,13 +515,17 @@
         v.phase === 'draw' ? (mine ? h('div', { class: 'headline' }, v.word) : wordSlots(v.mask)) : h('div', { class: 'headline' }, v.phase === 'pick' ? (mine ? 'Your turn to draw' : name + ' is up next') : 'Next turn in a moment'));
     }
     /* cards over the paper */
-    const key = JSON.stringify([v.phase, v.paused, v.drawer, v.options, v.word, v.players.filter(p => p.online).length < 2, v.result, dface]);
+    const key = JSON.stringify([v.phase, v.paused, v.drawer, v.options, v.pausedBy, v.word, v.players.filter(p => p.online).length < 2, v.result, dface]);
     if (key !== A.key) {
       A.key = key; A.$cover.textContent = ''; A.$cover.className = '';
       const card = (kind, ...k) => { A.$cover.className = 'cover ' + kind; A.$cover.append(h('div', { class: 'card' }, k)); };
-      if (v.paused) card('veil', h('h2', {}, 'Paused'), isHost ? btn('Resume', 'main large', () => send({ t: 'pause' })) : h('p', {}, 'The host will start the clock again.'));
-      else if (v.phase === 'pick' && mine) card('full', h('h2', {}, 'Pick a word to draw'), h('div', { class: 'choices' }, (v.options || []).map((w, i) => btn(w, '', () => send({ t: 'pick', i })))));
-      else if (v.phase === 'pick') card('full', dr && face(dr.id, 'hop'), h('h2', {}, name + ' is picking a word'), v.rules.teams && dr && h('p', {}, me && me.team === dr.team ? 'Your team guesses this one.' : 'The ' + TEAM[dr.team] + ' team guesses this one.'));
+      const pauseBtn = () => h('button', { type: 'button', class: 'btn pausebtn', onclick: () => send({ t: 'pause' }) }, ico(v.paused ? 'play' : 'pause'), v.paused ? 'Start the clock' : 'Pause');
+      if (v.phase === 'pick' && mine && (!v.paused || v.pausedBy === v.you)) card('full picking', h('h2', {}, 'Pick a word to draw'),
+        h('div', { class: 'choices n' + (v.options || []).length }, (v.options || []).map((w, i) => h('button', { type: 'button', class: 'btn', onclick: () => send({ t: 'pick', i }) }, picture(v.pics && v.pics[i]), h('span', {}, w)))),
+        h('div', { class: 'row center' }, pauseBtn(), v.paused && h('p', {}, 'Paused. Take your time.')));
+      else if (v.phase === 'pick' && v.paused && v.pausedBy === v.drawer) card('full', dr && face(dr.id), h('h2', {}, name + ' paused the game'), isHost ? pauseBtn() : h('p', {}, 'It starts again when ' + name + ' picks a word.'));
+      else if (v.paused) card('veil', h('h2', {}, 'Paused'), isHost ? btn('Resume', 'main large', () => send({ t: 'pause' })) : h('p', {}, 'The host will start the clock again.'));
+      else if (v.phase === 'pick') card('full', dr && face(dr.id, 'hop'), h('h2', {}, name + ' is picking a word'), v.rules.teams && dr && h('p', {}, me && me.team === dr.team ? 'Your team guesses this one.' : 'The ' + TEAM[dr.team] + ' team guesses this one.'), isHost && pauseBtn());
       else if (v.phase === 'reveal') { const g = v.result.gains, waiting = v.players.filter(p => p.online).length < 2;
         card('foot', h('p', {}, v.result.why), v.word && h('h2', {}, v.word), Object.keys(g).length ? h('div', { class: 'gains' }, v.players.filter(p => g[p.id]).map(p => h('span', {}, face(p.id), h('b', {}, '+' + g[p.id]), h('span', { class: 'sr' }, ' ' + p.name)))) : h('p', { class: 'hint' }, 'No points this time.'), waiting && h('p', {}, 'Waiting for players to come back.')); }
     }
@@ -536,7 +548,7 @@
   let lastTick;
   function clock() {
     const v = A.view; if (!v || A.screen !== 'game' || !A.$secs) return;
-    const ms = v.paused ? v.left : Math.max(0, A.ends - Date.now()), s = Math.ceil(ms / 1000), full = { pick: 15, draw: v.rules.seconds, reveal: 7 }[v.phase] * 1000;
+    const ms = v.paused ? v.left : Math.max(0, A.ends - Date.now()), s = Math.ceil(ms / 1000), full = { pick: 30, draw: v.rules.seconds, reveal: 7 }[v.phase] * 1000;
     A.$secs.textContent = s; A.$pencil.style.setProperty('--t', Math.min(1, ms / full).toFixed(4));
     const low = v.phase === 'draw' && s <= 10; A.$secs.classList.toggle('low', low); A.$pencil.classList.toggle('low', low && !v.paused);
     if (low && s > 0 && s !== lastTick && !v.paused) sound('tick'); lastTick = s;

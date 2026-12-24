@@ -15,6 +15,8 @@ A draw-and-guess party game for tablets. One tablet hosts, the others join with 
 2. On each other tablet, scan the QR code, or open the same address and type the room code.
 3. Pick word lists, drawing tools and rules on the host's tablet, then tap **Start game**.
 
+The person choosing a word gets 30 seconds and can tap **Pause** to stop the clock. The host can pause too.
+
 Keep the game open and in front on the host's tablet, because it runs the clock and the scores. If it closes, reopen the site there and tap **Resume it**.
 
 **Points, typed guesses:** first right answer 3, second 2, everyone after that 1. The drawer gets 2 when anyone gets it.
@@ -41,12 +43,17 @@ To make them the default for every tablet, open **Save and share**, tap **Downlo
 
 You can also edit `setup.json` by hand. Write `couch|sofa` to accept either answer; the first one is shown to the drawer.
 
+### Pictures beside words
+
+The person choosing a word sees a small drawing next to it. All the built-in words have one, and words you add get one when the game recognizes them. To choose the picture yourself, type an emoji after the word, like `Grandma 👵`. Only the word is shown. You can turn pictures off in **Rules**.
+
 | File | What it does |
 | --- | --- |
 | `setup.json` | Default word lists, drawing kit, name and rules |
 | `style.css` | Colors, fonts and layout |
 | `draw.js` | Drawing tools and toolbar |
 | `avatar.js` | Avatar parts and colors |
+| `pics.js`, `pics/` | The drawings shown beside words |
 | `game.js` | Turns, scoring, answer checking |
 | `app.js` | Screens and connections |
 
@@ -73,5 +80,7 @@ To use your own PeerJS server or a TURN relay for difficult networks, add this i
 ```
 
 ## Credits
+
+Most of the pictures beside words are by [OpenMoji](https://openmoji.org/), the open-source emoji and icon project, license [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), with file sizes reduced. Files in `pics/` that start with `own-` were drawn for this game.
 
 Includes PeerJS (MIT), qrcode-generator (MIT), and the fonts Bagel Fat One and Gabarito (SIL Open Font License).

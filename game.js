@@ -1,7 +1,7 @@
 /* game.js: the rules. Runs only on the host's tablet, which keeps score and time. */
 (function () {
   'use strict';
-  const PICK_SECONDS = 15, REVEAL_SECONDS = 7;
+  const PICK_SECONDS = 30, REVEAL_SECONDS = 7;
 
   const norm = s => String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
     .replace(/&/g, ' and ').replace(/['’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
@@ -34,13 +34,13 @@
       this.setup = setup; this.out = out;
       Object.assign(this, {
         players: [], nextId: 1, phase: 'lobby', round: 0, queue: [], drawer: null, word: null, options: [], cat: '',
-        left: 0, paused: false, shown: [], result: null, turn: 0, used: [], teamScore: [0, 0], teamTurn: [0, 0], locked: false, hostId: null, banned: []
+        left: 0, paused: false, pausedBy: null, shown: [], result: null, turn: 0, used: [], teamScore: [0, 0], teamTurn: [0, 0], locked: false, hostId: null, banned: []
       });
       this.steps = new Draw.Steps();
       if (saved) {
         Object.assign(this, saved.data); this.steps.ops = saved.ops;
         this.players.forEach(p => { p.online = p.id === this.hostId; });
-        if (this.phase !== 'lobby' && this.phase !== 'end') this.paused = true;
+        if (this.phase !== 'lobby' && this.phase !== 'end') { this.paused = true; this.pausedBy = this.hostId; }
       }
       this.at = Date.now();
     }
@@ -62,14 +62,15 @@
       const s = this.setup, mine = id !== null && id === this.drawer, reveal = this.phase === 'reveal';
       return {
         t: 'state', phase: this.phase, title: s.title, accent: s.accent, you: id, drawer: this.drawer, kit: s.kit, rules: s.rules,
-        players: this.players.map(({ token, av, ...p }) => p), round: this.round, left: this.left, paused: this.paused, locked: this.locked,
+        players: this.players.map(({ token, av, ...p }) => p), round: this.round, left: this.left, paused: this.paused, pausedBy: this.pausedBy, locked: this.locked,
         teamScore: this.teamScore, cat: s.rules.showCategory && this.phase === 'draw' || mine || reveal ? this.cat : '',
-        word: this.word && (reveal || (mine && this.phase === 'draw')) ? this.word.split('|')[0] : null,
-        mask: this.phase === 'draw' ? this.mask() : null, options: mine && this.phase === 'pick' ? this.options.map(o => o.w.split('|')[0]) : null,
+        word: this.word && (reveal || (mine && this.phase === 'draw')) ? Pics.label(this.word) : null,
+        mask: this.phase === 'draw' ? this.mask() : null, options: mine && this.phase === 'pick' ? this.options.map(o => Pics.label(o.w)) : null,
+        pics: mine && this.phase === 'pick' && s.rules.pictures ? this.options.map(o => Pics.find(o.w)) : null,
         result: reveal ? this.result : null, turn: this.turn
       };
     }
-    mask() { return [...this.word.split('|')[0]].map((c, i) => /[\p{L}\p{N}]/u.test(c) && !this.shown.includes(i) ? '_' : c).join(''); }
+    mask() { return [...Pics.label(this.word)].map((c, i) => /[\p{L}\p{N}]/u.test(c) && !this.shown.includes(i) ? '_' : c).join(''); }
     canvas(id) { this.out(id, { t: 'canvas', ops: this.steps.ops, live: this.steps.live }); }
 
     /* ---- people ---- */
@@ -89,11 +90,11 @@
       p.token = token; p.online = true; p.av = Avatar.clean(av || p.av);
       return { player: p };
     }
-    offline(id) { const p = this.player(id); if (p && p.online) { p.online = false; this.push(); } }
+    offline(id) { const p = this.player(id); if (p && p.online) { p.online = false; if (this.paused && this.phase === 'pick' && this.pausedBy === id && id !== this.hostId) this.paused = false; this.push(); } }
     remove(id) {
       const p = this.player(id); if (!p) return;
       this.players = this.players.filter(q => q !== p); this.queue = this.queue.filter(q => q !== id);
-      if (this.drawer === id && (this.phase === 'pick' || this.phase === 'draw')) this.endTurn(p.name + ' left');
+      if (this.drawer === id && (this.phase === 'pick' || this.phase === 'draw')) { if (this.pausedBy === id) this.paused = false; this.endTurn(p.name + ' left'); }
       else this.checkAllGot();
       this.push();
     }
@@ -187,7 +188,7 @@
       else if (this.online().length >= 2) this.nextTurn();
     }
     hint() {
-      const w = [...this.word.split('|')[0]], hidden = w.map((c, i) => i).filter(i => /[\p{L}\p{N}]/u.test(w[i]) && !this.shown.includes(i));
+      const w = [...Pics.label(this.word)], hidden = w.map((c, i) => i).filter(i => /[\p{L}\p{N}]/u.test(w[i]) && !this.shown.includes(i));
       if (hidden.length > 2) { this.shown.push(hidden[Math.floor(Math.random() * hidden.length)]); this.push(); }
     }
 
@@ -199,7 +200,8 @@
         const d = Draw.cleanDraw(m.d, this.setup.kit); if (!d || this.steps.ops.length > 3000) return;
         this.steps.apply(JSON.parse(JSON.stringify(d)));
         this.everyone(i => { if (i !== id) this.out(i, { t: 'draw', d }); });
-      } else if (m.t === 'pick' && this.phase === 'pick' && id === this.drawer && !this.paused) this.pick(m.i);
+      } else if (m.t === 'pick' && this.phase === 'pick' && id === this.drawer && (!this.paused || this.pausedBy === id)) { if (Number.isInteger(m.i) && this.options[m.i]) { this.paused = false; this.pick(m.i); } }
+      else if (m.t === 'pause' && !isHost && this.phase === 'pick' && id === this.drawer && (!this.paused || this.pausedBy === id)) { this.paused = !this.paused; this.pausedBy = id; this.push(); }
       else if (m.t === 'guess' && drawing && this.rules.guess === 'type' && this.canGuess(p)) {
         const text = String(m.text || '').trim().slice(0, 40); if (!text) return;
         const v = judge(text, this.word);
@@ -217,7 +219,7 @@
     hostSays(m) {
       const live = ['pick', 'draw', 'reveal'].includes(this.phase);
       if (m.t === 'start') { const why = this.start(); if (why) this.note(this.hostId, why); }
-      else if (m.t === 'pause' && live) { this.paused = !this.paused; this.push(); }
+      else if (m.t === 'pause' && live) { this.paused = !this.paused; this.pausedBy = this.hostId; this.push(); }
       else if (m.t === 'skip' && live) { this.paused = false; if (this.phase === 'reveal') this.nextTurn(); else this.endTurn('Turn skipped'); }
       else if (m.t === 'finish' && live) this.finish();
       else if (m.t === 'lobby') { this.phase = 'lobby'; this.drawer = null; this.players = this.players.filter(p => p.online); this.players.forEach(p => { p.score = 0; p.got = false; }); this.push(); }
