@@ -2,7 +2,7 @@
    Messages travel through free public MQTT brokers, encrypted with a key made from the room code. */
 (function () {
   'use strict';
-  const BROKERS = window.RELAY_BROKERS || ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+  const BROKERS = window.RELAY_BROKERS || ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];   // best first
   const enc = new TextEncoder(), dec = new TextDecoder();
   const usable = () => BROKERS.length > 0 && !!(window.WebSocket && window.crypto && crypto.subtle);
   const rand = () => [...crypto.getRandomValues(new Uint8Array(9))].map(b => b.toString(16).padStart(2, '0')).join('');
@@ -65,14 +65,16 @@
 
   /* Looks like a PeerJS connection to the rest of the game: open, send, close and on(). */
   class Link {
-    constructor(broker, topic, id) { this.broker = broker; this.topic = topic; this.id = id; this.open = false; this.on_ = {}; this.queue = []; this.relay = true; }
+    constructor(broker, topic, id) { this.broker = broker; this.topic = topic; this.id = id; this.open = false; this.on_ = {}; this.queue = []; this.relay = true; this.out = 0; this.in = 0; }
     on(k, f) { this.on_[k] = f; }
     fire(k, v) { if (this.on_[k]) this.on_[k](v); }
     send(m) {
       if (!this.open) return;
-      this.queue.push(m); if (!this.timer) this.timer = setTimeout(() => this.flush(), 50);   // group quick strokes together
+      this.queue.push(m); if (!this.timer) this.timer = setTimeout(() => this.flush(), 100);   // group quick strokes together
     }
-    flush() { clearTimeout(this.timer); this.timer = null; if (this.queue.length) { this.broker.send(this.topic, { id: this.id, m: this.queue }); this.queue = []; } }
+    flush() { clearTimeout(this.timer); this.timer = null; if (this.queue.length) { this.broker.send(this.topic, { id: this.id, n: this.out++, m: this.queue }); this.queue = []; } }
+    /* Free brokers sometimes drop messages. A gap closes the link, and rejoining brings back the whole drawing. */
+    take(d) { if (this.shut) return; if (d.n !== this.in++) return this.close(); d.m.forEach(m => this.fire('data', m)); }
     close(quiet) { if (this.shut) return; this.flush(); this.shut = true; this.open = false; if (!quiet) this.broker.send(this.topic, { id: this.id, k: 'bye' }); this.fire('close'); }
   }
 
@@ -92,7 +94,7 @@
             b.send(to, { id: d.id, k: 'ok' });
           } else if (d.k === 'bye') { if (l) l.close(true); }
           else if (!l) b.send(to, { id: d.id, k: 'bye' });   // from before the host reloaded: ask it to join again
-          else if (Array.isArray(d.m)) d.m.forEach(m => l.fire('data', m));
+          else if (Array.isArray(d.m)) l.take(d);
         }, () => { wait = 2000; }, () => { [...links.values()].forEach(l => l.close(true)); setTimeout(start, wait); wait = Math.min(60000, wait * 2); });
       };
       start();
@@ -105,15 +107,15 @@
     const stop = keep => { done = true; timers.forEach(clearInterval); all.forEach(b => { if (b !== keep) b.close(); }); };
     if (usable()) secrets(roomId).then(secret => {
       if (done) return;
-      BROKERS.forEach(url => {
+      BROKERS.forEach((url, i) => timers.push(setTimeout(() => {
         const id = rand(), mine = secret.topic + '/' + id, host = secret.topic + '/host'; let link = null;
         all.push(new Broker(url, secret, mine, (b, d) => {
           if (d.id !== id) return;
           if (d.k === 'ok') { if (done || link) return; link = new Link(b, host, id); link.open = true; const gone = link.close.bind(link); link.close = q => { gone(q); b.close(); }; stop(b); onLink(link); }
           else if (link && d.k === 'bye') link.close(true);
-          else if (link && Array.isArray(d.m)) d.m.forEach(m => link.fire('data', m));
+          else if (link && Array.isArray(d.m)) link.take(d);
         }, b => { const hi = () => { if (!done) b.send(host, { id, k: 'hi' }); }; hi(); timers.push(setInterval(hi, 2000)); }, () => { if (link) link.close(true); }));
-      });
+      }, i * 4000)));
     }).catch(() => {});
     return () => { if (!done) stop(null); };
   }

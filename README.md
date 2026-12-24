@@ -85,7 +85,7 @@ The person choosing a word sees a small drawing next to it. All the built-in wor
 
 The devices talk directly to each other. A free public service (PeerJS) introduces them, so every device needs internet access when it joins.
 
-Some networks block direct connections. If one hasn't opened after 5 seconds, the game switches to a backup path through free public relay servers (EMQX and HiveMQ). Everything sent that way, such as names, guesses and drawings, is encrypted with a key made from the room code. The key is only as strong as a 4-letter code, so treat it as privacy for a party game, not for secrets. These are free test services that can be slow or go offline.
+Some networks block direct connections. If one hasn't opened after 5 seconds, the game switches to a backup path through free public relay servers (HiveMQ, then EMQX). Everything sent that way, such as names, guesses and drawings, is encrypted with a key made from the room code. The key is only as strong as a 4-letter code, so treat it as privacy for a party game, not for secrets. These are free test services that can be slow or go offline.
 
 To turn the backup off, add `<script>window.RELAY_BROKERS = [];</script>` in `index.html` above the line that loads `relay.js`.
 
