@@ -62,12 +62,13 @@ main() {
   cat > "$APP_DIR/launch.sh" <<LAUNCH
 #!/bin/bash
 # Opens the TV display full screen, in its own Chrome profile.
+# WebRtcHideLocalIpsWithMdns is off so the tablets can find this device directly on the home network.
 unset LD_PRELOAD
 exec flatpak run $CHROME \\
   --user-data-dir="$PROFILE" \\
   --kiosk --no-first-run --no-default-browser-check --password-store=basic \\
   --autoplay-policy=no-user-gesture-required --hide-crash-restore-bubble \\
-  --disable-features=Translate \\
+  --disable-features=Translate,WebRtcHideLocalIpsWithMdns \\
   "${SITE}?tv"
 LAUNCH
   chmod +x "$APP_DIR/launch.sh"

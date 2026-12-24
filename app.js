@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   /* ---------- Settings you may want to change ---------- */
-  const PEER_OPTIONS = window.PEER_OPTIONS || {};   // see "Your own connection server" in README.md
+  const PEER_OPTIONS = window.PEER_OPTIONS || { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } };   // see "Your own connection server" in README.md
   /* ----------------------------------------------------- */
 
   const { Pad, TOOLS, luma } = window.Draw, Game = window.Game;
@@ -121,26 +121,28 @@
       }
     }, 250);
   }
+  /* a player or TV has reached the host, directly or through the relay */
+  function accept(c) {
+    c.heard = Date.now();
+    c.on('data', m => {
+      c.heard = Date.now();
+      if (!m || typeof m !== 'object') return;
+      if (m.t === 'join') {
+        const r = m.view ? A.game.watch(String(m.token)) : A.game.join(String(m.token), m.name, m.av);
+        if (r.error) { c.send({ t: 'refused', text: r.error }); setTimeout(() => c.close(), 500); return; }
+        const old = A.conns.get(r.player.id); c.pid = r.player.id; A.conns.set(c.pid, c); if (old && old !== c) old.close();
+        A.game.faces(); shareBoard(c.pid); A.game.push(); A.game.canvas(c.pid);
+      } else if (c.pid && A.conns.get(c.pid) === c) {
+        if (m.t === 'leave') { A.conns.delete(c.pid); if (A.game.phase === 'lobby' && A.game.player(c.pid)) A.game.remove(c.pid); else A.game.offline(c.pid); }
+        else if (m.t !== 'hb') A.game.handle(c.pid, m, false);
+      }
+    });
+    c.on('close', () => { if (c.pid && A.conns.get(c.pid) === c) { A.conns.delete(c.pid); A.game.offline(c.pid); } });
+  }
   function openRoom(keepCode) {
     const peer = A.peer = new Peer(roomId(A.code), PEER_OPTIONS); let opened = false, tries = 0;
-    peer.on('open', () => { opened = true; tries = 0; netbar(''); });
-    peer.on('connection', c => {
-      c.heard = Date.now();
-      c.on('data', m => {
-        c.heard = Date.now();
-        if (!m || typeof m !== 'object') return;
-        if (m.t === 'join') {
-          const r = m.view ? A.game.watch(String(m.token)) : A.game.join(String(m.token), m.name, m.av);
-          if (r.error) { c.send({ t: 'refused', text: r.error }); setTimeout(() => c.close(), 500); return; }
-          const old = A.conns.get(r.player.id); c.pid = r.player.id; A.conns.set(c.pid, c); if (old && old !== c) old.close();
-          A.game.faces(); shareBoard(c.pid); A.game.push(); A.game.canvas(c.pid);
-        } else if (c.pid && A.conns.get(c.pid) === c) {
-          if (m.t === 'leave') { A.conns.delete(c.pid); if (A.game.phase === 'lobby' && A.game.player(c.pid)) A.game.remove(c.pid); else A.game.offline(c.pid); }
-          else if (m.t !== 'hb') A.game.handle(c.pid, m, false);
-        }
-      });
-      c.on('close', () => { if (c.pid && A.conns.get(c.pid) === c) { A.conns.delete(c.pid); A.game.offline(c.pid); } });
-    });
+    peer.on('open', () => { opened = true; tries = 0; netbar(''); if (A.relayFor !== A.code) { A.relayFor = A.code; Relay.listen(roomId(A.code), accept).catch(() => {}); } });
+    peer.on('connection', accept);
     peer.on('disconnected', () => { if (!peer.destroyed) { netbar('New players can’t join right now. Reconnecting…'); setTimeout(() => { if (!peer.destroyed && peer.disconnected) peer.reconnect(); }, 2000 + Math.min(8000, tries++ * 1000)); } });
     peer.on('error', e => {
       console.warn(e.type, e.message);
@@ -162,31 +164,39 @@
       if (A.conn && A.conn.open) { A.conn.send({ t: 'hb' }); if (Date.now() - A.heard > 12000) retry(name); }
     }, 3000);
   }
-  function drop() { clearTimeout(A.slow); clearTimeout(A.again); const p = A.peer; A.peer = A.conn = null; if (p) p.destroy(); }
+  function drop() { clearTimeout(A.slow); clearTimeout(A.backup); clearTimeout(A.again); if (A.stopRelay) A.stopRelay(); const p = A.peer, c = A.conn; A.peer = A.conn = A.stopRelay = null; if (c && c.relay) c.close(); if (p) p.destroy(); }
   function home(message) { const b = A.beat; clearInterval(b); drop(); A.role = 'leaving'; if (typeof message === 'string') store.set('bye', message, sessionStorage); location.hash = ''; location.reload(); }
   function retry(name) {
     if (A.role !== 'player') return;
     drop(); if (A.joined) netbar('Lost the host. Reconnecting…');
     A.again = setTimeout(() => connect(name), 2000);
   }
+  /* Try directly first. If that hasn't worked after a few seconds, try the relay too, and use whichever opens first. */
   function connect(name) {
     const peer = A.peer = new Peer(PEER_OPTIONS), mine = () => A.peer === peer;
+    const use = c => {   // c is open: this is the connection to keep
+      if (!mine() || A.conn) { c.close(); return; }
+      A.conn = c; A.heard = Date.now(); clearTimeout(A.backup); A.viaRelay = !!c.relay; if (!c.relay && A.stopRelay) A.stopRelay();
+      c.on('data', m => { if (A.conn === c) { A.heard = Date.now(); clearTimeout(A.slow); receive(m); } });
+      c.on('close', () => { if (A.conn === c) retry(name); });
+      c.send({ t: 'join', token, name, view: TV, av: TV ? null : myFace() });
+    };
+    const backup = () => { if (mine() && !A.conn && !A.stopRelay && Relay.usable()) A.stopRelay = Relay.reach(roomId(A.code), use); };
+    clearTimeout(A.backup); A.backup = setTimeout(backup, A.viaRelay ? 0 : 5000);
     A.slow = setTimeout(() => {
       if (!mine()) return;
-      if (A.joined) retry(name); else home('Couldn’t connect to room ' + A.code + '. Put both devices on the same Wi-Fi and try again.');
-    }, 20000);
+      if (A.joined) retry(name); else home('Couldn’t get through to room ' + A.code + '. Refresh the page on the host’s tablet, then try again with the new code.');
+    }, 25000);
     peer.on('open', () => {
       if (!mine()) return;
-      const c = A.conn = peer.connect(roomId(A.code), { reliable: true });
-      c.on('open', () => { if (mine()) { A.heard = Date.now(); c.send({ t: 'join', token, name, view: TV, av: TV ? null : myFace() }); } });
-      c.on('data', m => { if (mine()) { A.heard = Date.now(); clearTimeout(A.slow); receive(m); } });
-      c.on('close', () => { if (mine()) retry(name); });
+      const c = peer.connect(roomId(A.code), { reliable: true });
+      c.on('open', () => use(c));
     });
     peer.on('error', e => {
-      if (!mine()) return; console.warn(e.type, e.message);
+      if (!mine() || A.conn) return; console.warn(e.type, e.message);
       if (e.type === 'peer-unavailable' && !A.joined) home('There’s no open room called ' + A.code + '. Check the code on the host’s screen.');
-      else if (e.type === 'browser-incompatible') home('This browser can’t connect to other tablets. Try Chrome, Silk, Safari or Edge.');
-      else retry(name);
+      else if (e.type === 'peer-unavailable' || !Relay.usable()) retry(name);
+      else backup();   // the direct route is broken, so go straight to the relay
     });
   }
 
