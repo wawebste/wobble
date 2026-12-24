@@ -78,14 +78,20 @@ The person choosing a word sees a small drawing next to it. All the built-in wor
 | `steam/` | SteamOS installer, setup page and artwork |
 | `pics.js`, `pics/` | The drawings shown beside words |
 | `game.js` | Turns, scoring, answer checking |
+| `relay.js` | The backup path when devices can't connect directly |
 | `app.js` | Screens and connections |
 
 ## How tablets connect
 
-The tablets talk directly to each other. A free public service (PeerJS) introduces them, so every tablet needs internet access when it joins. Names, guesses and drawings are not stored on a server.
+The devices talk directly to each other. A free public service (PeerJS) introduces them, so every device needs internet access when it joins.
 
-If a tablet can't join:
+Some networks block direct connections. If one hasn't opened after 5 seconds, the game switches to a backup path through free public relay servers (EMQX and HiveMQ). Everything sent that way, such as names, guesses and drawings, is encrypted with a key made from the room code. The key is only as strong as a 4-letter code, so treat it as privacy for a party game, not for secrets. These are free test services that can be slow or go offline.
 
+To turn the backup off, add `<script>window.RELAY_BROKERS = [];</script>` in `index.html` above the line that loads `relay.js`.
+
+If a tablet or TV can't join:
+
+- Refresh the page on every device, starting with the host, so they all run the same version.
 - Put every tablet on the same Wi-Fi. Guest, school and office networks often block tablets from reaching each other.
 - Turn off any VPN.
 - Use a current Chrome, Silk, Safari or Edge.
