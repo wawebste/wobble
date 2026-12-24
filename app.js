@@ -12,6 +12,8 @@
     set(k, v, area) { try { (area || localStorage).setItem('wobbly.' + k, JSON.stringify(v)); } catch (_) {} },
     del(k) { try { localStorage.removeItem('wobbly.' + k); } catch (_) {} }
   };
+  const TV = new URLSearchParams(location.search).has('tv');   // this screen only shows the game (see tvScreen)
+  let zoom = 1;
   const TEAM = ['Red', 'Blue'], reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function h(tag, props, ...kids) {
@@ -53,7 +55,8 @@
   document.addEventListener('visibilitychange', () => { if (lockWanted) keepAwake(); });
   const setVh = () => {
     const vh = window.visualViewport ? window.visualViewport.height : window.innerHeight, typing = document.activeElement && document.activeElement.matches('.guessform input');
-    document.documentElement.style.setProperty('--vh', vh + 'px'); document.body.classList.toggle('kb', !!typing && vh < screen.height * 0.62 && vh < 620);
+    if (TV) { zoom = Math.max(1, Math.min(vh / 720, window.innerWidth / 1180)); document.body.style.zoom = zoom; }   // sized to read from the couch
+    document.documentElement.style.setProperty('--vh', vh / zoom + 'px'); document.body.classList.toggle('kb', !!typing && vh < screen.height * 0.62 && vh < 620);
   };
   setVh(); window.addEventListener('resize', setVh); if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { setVh(); window.scrollTo(0, 0); });
 
@@ -65,9 +68,10 @@
     const r = s.rules || {}, k = s.kit || {}, hex = c => /^#[0-9a-f]{6}$/i.test(c), num = (v, d, lo, hi) => Number.isFinite(+v) && v != null ? Math.max(lo, Math.min(hi, Math.round(+v))) : d;
     const list = (v, d, ok) => { const a = Array.isArray(v) ? [...new Set(v.filter(ok))] : d; return a.length ? a : d; };
     return {
+      v: 2,   // older saved settings used 3 words as the default
       title: String(s.title || 'Wobbly Pencil').slice(0, 30), accent: hex(s.accent) ? s.accent : '#ffc928',
       rules: {
-        rounds: num(r.rounds, 3, 1, 10), seconds: num(r.seconds, 90, 15, 600), choices: num(r.choices, 3, 1, 5), guess: r.guess === 'aloud' ? 'aloud' : 'type',
+        rounds: num(r.rounds, 3, 1, 10), seconds: num(r.seconds, 90, 15, 600), choices: !s.v && +r.choices === 3 ? 5 : num(r.choices, 5, 1, 5), pictures: r.pictures !== false, guess: r.guess === 'aloud' ? 'aloud' : 'type',
         teams: !!r.teams, hints: r.hints !== false, hostPlays: r.hostPlays !== false, showCategory: r.showCategory !== false
       },
       kit: {
@@ -126,12 +130,12 @@
         c.heard = Date.now();
         if (!m || typeof m !== 'object') return;
         if (m.t === 'join') {
-          const r = A.game.join(String(m.token), m.name, m.av);
+          const r = m.view ? A.game.watch(String(m.token)) : A.game.join(String(m.token), m.name, m.av);
           if (r.error) { c.send({ t: 'refused', text: r.error }); setTimeout(() => c.close(), 500); return; }
           const old = A.conns.get(r.player.id); c.pid = r.player.id; A.conns.set(c.pid, c); if (old && old !== c) old.close();
           A.game.faces(); shareBoard(c.pid); A.game.push(); A.game.canvas(c.pid);
         } else if (c.pid && A.conns.get(c.pid) === c) {
-          if (m.t === 'leave') { A.conns.delete(c.pid); if (A.game.phase === 'lobby') A.game.remove(c.pid); else A.game.offline(c.pid); }
+          if (m.t === 'leave') { A.conns.delete(c.pid); if (A.game.phase === 'lobby' && A.game.player(c.pid)) A.game.remove(c.pid); else A.game.offline(c.pid); }
           else if (m.t !== 'hb') A.game.handle(c.pid, m, false);
         }
       });
@@ -151,9 +155,9 @@
   }
 
   function join(code, name) {
-    A.role = 'player'; A.code = code; A.joined = false; store.set('name', name);
+    A.role = 'player'; A.code = code; A.joined = false; if (TV) store.set('tvcode', code); else store.set('name', name);
     history.replaceState(null, '', '#' + code); keepAwake(); connect(name);
-    show(h('div', { class: 'joining' }, Avatar.face(myFace(), 'hop'), h('h1', {}, 'Joining ' + code), h('p', {}, 'This usually takes a few seconds.'), btn('Cancel', '', home)));
+    show(h('div', { class: 'joining' }, !TV && Avatar.face(myFace(), 'hop'), h('h1', {}, (TV ? 'Connecting to ' : 'Joining ') + code), h('p', {}, 'This usually takes a few seconds.'), btn('Cancel', '', home)));
     A.beat = setInterval(() => {
       if (A.conn && A.conn.open) { A.conn.send({ t: 'hb' }); if (Date.now() - A.heard > 12000) retry(name); }
     }, 3000);
@@ -169,12 +173,12 @@
     const peer = A.peer = new Peer(PEER_OPTIONS), mine = () => A.peer === peer;
     A.slow = setTimeout(() => {
       if (!mine()) return;
-      if (A.joined) retry(name); else home('Couldn’t connect to room ' + A.code + '. Put both tablets on the same Wi-Fi and try again.');
+      if (A.joined) retry(name); else home('Couldn’t connect to room ' + A.code + '. Put both devices on the same Wi-Fi and try again.');
     }, 20000);
     peer.on('open', () => {
       if (!mine()) return;
       const c = A.conn = peer.connect(roomId(A.code), { reliable: true });
-      c.on('open', () => { if (mine()) { A.heard = Date.now(); c.send({ t: 'join', token, name, av: myFace() }); } });
+      c.on('open', () => { if (mine()) { A.heard = Date.now(); c.send({ t: 'join', token, name, view: TV, av: TV ? null : myFace() }); } });
       c.on('data', m => { if (mine()) { A.heard = Date.now(); clearTimeout(A.slow); receive(m); } });
       c.on('close', () => { if (mine()) retry(name); });
     });
@@ -200,6 +204,7 @@
 
   /* ---------- faces ---------- */
   const ICONS = {
+    pause: 'M8 5v14M16 5v14', play: 'M7 4l12 8-12 8z',
     sound: 'M4 9v6h4l5 4V5L8 9zM16.5 8.500a5 5 0 0 1 0 7M19 6a8.500 8.500 0 0 1 0 12', mute: 'M4 9v6h4l5 4V5L8 9zM17 9l5 6M22 9l-5 6', menu: 'M5 12h.01M12 12h.01M19 12h.01', door: 'M14 4H5v16h9M10 12h11M17 8l4 4-4 4',
     cup: 'M7 4h10v6a5 5 0 0 1-10 0zM7 6H3.500q0 5 4 5M17 6h3.500q0 5-4 5M12 15v4M8 20h8', pencil: TOOLS.pen.icon, dice: 'M5 5h14v14H5zM9 9h.01M15 15h.01M12 12h.01', x: 'M6 6l12 12M18 6L6 18', swap: 'M4 8h14l-4-4M20 16H6l4 4', check: 'M5 13l4.500 4.500L19 7', lock: 'M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3'
   };
@@ -311,7 +316,8 @@
           h('form', { class: 'joinrow', onsubmit: go }, h('label', { class: 'lbl' }, 'Room code', code), h('button', { class: 'btn go large' }, 'Join')),
           h('div', { class: 'or' }, 'or'),
           btn('Host a game', 'main large', () => { if (who()) { store.del('room'); host(name.value.trim()); } })),
-        h('button', { type: 'button', class: 'btn', onclick: boardDialog }, ico('cup'), 'Leaderboard'))));
+        h('button', { type: 'button', class: 'btn', onclick: boardDialog }, ico('cup'), 'Leaderboard'),
+        h('a', { class: 'tvlink', href: '?tv' }, 'Show the game on this screen, like a TV'))));
     if (code0 && !name.value) name.focus();
   }
 
@@ -321,7 +327,7 @@
     const screen = v.phase === 'lobby' ? 'lobby' : v.phase === 'end' ? 'end' : 'game';
     if (screen !== A.screen) {
       A.screen = screen; if (A.pad) { A.pad.destroy(); A.pad = null; } document.querySelectorAll('dialog').forEach(d => d.close());
-      ({ lobby: A.role === 'host' ? buildHostLobby : buildGuestLobby, end: endScreen, game: buildGame })[screen]();
+      ({ lobby: TV ? buildTvLobby : A.role === 'host' ? buildHostLobby : buildGuestLobby, end: endScreen, game: buildGame })[screen]();
     }
     const dr = v.players.find(p => p.id === v.drawer); room(screen === 'game' && dr ? faceOf(dr.id).back : v.accent);
     ({ lobby: updateLobby, end: () => {}, game: updateGame })[screen]();
@@ -329,13 +335,17 @@
 
   /* lobby */
   const editFace = () => avatarMaker(av => send({ t: 'avatar', av }));
-  function buildHostLobby() {
-    const url = location.href.split('#')[0] + '#' + A.code, q = qrcode(0, 'M'); q.addData(url); q.make();
+  function roomQr() {
+    const url = location.origin + location.pathname + '#' + A.code, q = qrcode(0, 'M'); q.addData(url); q.make();
     let d = ''; const n = q.getModuleCount(); for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (q.isDark(y, x)) d += 'M' + x + ' ' + y + 'h1v1h-1z';
     const pic = h('div'); pic.innerHTML = '<svg class="qr" role="img" aria-label="Scan to join" viewBox="0 0 ' + n + ' ' + n + '" shape-rendering="crispEdges"><path d="' + d + '"/></svg>';
+    return { url, svg: pic.firstChild };
+  }
+  function buildHostLobby() {
+    const { url, svg } = roomQr();
     A.$people = h('section', { class: 'bench', 'aria-label': 'Players' }); A.$start = btn('Start game', 'go large', () => send({ t: 'start' })); A.$why = h('p', { class: 'hint center' }); A.$lock = h('span'); A.$tab = h('div'); A.$tabs = h('div', { class: 'tabs', role: 'tablist' });
     show(h('main', { class: 'lobby' },
-      h('aside', { class: 'panel ticket' }, h('div', { class: 'ticket-code' }, h('p', { class: 'hint' }, 'Room code'), h('div', { class: 'roomcode' }, A.code)), pic.firstChild,
+      h('aside', { class: 'panel ticket' }, h('div', { class: 'ticket-code' }, h('p', { class: 'hint' }, 'Room code'), h('div', { class: 'roomcode' }, A.code)), svg,
         h('p', { class: 'hint ticket-how' }, 'Scan this on each tablet, or open ', h('b', {}, url.split('#')[0].replace(/^https?:\/\//, '')), ' and type the code.'),
         h('div', { class: 'ticket-go' }, A.$start, A.$why, A.$lock)),
       h('div', { class: 'lobby-main' }, A.$people, h('section', { class: 'panel' }, A.$tabs, A.$tab))));
@@ -361,6 +371,7 @@
     if (isHost) {
       const why = A.game.problem(); A.$start.disabled = !!why; A.$why.textContent = why || ''; A.$why.hidden = !why;
       A.$lock.textContent = ''; A.$lock.append(h('button', { type: 'button', class: 'btn small quiet', 'aria-pressed': String(v.locked), onclick: () => send({ t: 'lock' }) }, ico('lock'), v.locked ? 'Room is locked. Unlock' : 'Lock the room'));
+      if (v.tvs) A.$lock.append(h('p', { class: 'hint center' }, v.tvs === 1 ? 'Showing on a TV' : 'Showing on ' + v.tvs + ' TVs'));
     }
   }
 
@@ -393,7 +404,7 @@
       if (!n) { name.focus(); return toast('Give the list a name.'); } if (!w.length) { words.focus(); return toast('Add at least one word.'); }
       if (cat) { cat.name = n; cat.words = w; } else setup.categories.unshift({ name: n, on: true, words: w });
       d.close(); changed();
-    } }, h('h2', {}, cat ? 'Edit word list' : 'New word list'), h('label', { class: 'lbl' }, 'Name', name), h('label', { class: 'lbl' }, 'Words', words), h('div', { class: 'row' }, count, h('span', { class: 'hint' }, 'To accept two answers, write couch|sofa.')),
+    } }, h('h2', {}, cat ? 'Edit word list' : 'New word list'), h('label', { class: 'lbl' }, 'Name', name), h('label', { class: 'lbl' }, 'Words', words), h('div', { class: 'row' }, count, h('span', { class: 'hint' }, 'To accept two answers, write couch|sofa. To choose a word’s picture, add an emoji after it, like Grandma 👵.')),
       h('details', {}, h('summary', { style: { fontWeight: '700', padding: '8px 0', cursor: 'pointer' } }, 'Stuck for ideas? Get an AI to write the list'),
         h('div', { class: 'stack' }, h('label', { class: 'lbl' }, 'Theme', theme), prompt, h('div', { class: 'row' }, btn('Copy this request', 'small', async () => { try { await navigator.clipboard.writeText(prompt.value); } catch (_) { prompt.focus(); prompt.select(); document.execCommand('copy'); } toast('Copied. Paste it into Claude or another chatbot.'); }), h('span', { class: 'hint' }, 'Then paste its answer into Words above.')))),
       h('div', { class: 'row' }, h('button', { class: 'btn main' }, 'Save list'), btn('Cancel', '', () => d.close()), h('span', { class: 'grow' }),
@@ -437,7 +448,8 @@
       opt('Teams', 'Red against Blue. Only the drawer’s team guesses.', yn('teams')),
       opt('Seconds per drawing', '', seg(r.seconds, near(r.seconds, [30, 60, 90, 120, 180]), v => { r.seconds = v; })),
       opt('Rounds', 'Everyone draws once per round.', seg(r.rounds, near(r.rounds, [1, 2, 3, 5]), v => { r.rounds = v; })),
-      opt('Words to choose from', '', seg(r.choices, near(r.choices, [1, 2, 3]), v => { r.choices = v; })),
+      opt('Words to choose from', '', seg(r.choices, near(r.choices, [1, 2, 3, 5]), v => { r.choices = v; })),
+      opt('Pictures beside words', 'Helps children who can’t read yet choose what to draw.', yn('pictures')),
       opt('Letter hints', 'Shows a letter at half time and another near the end.', yn('hints')),
       opt('Show the word list’s name', 'Guessers see “Animals”, for example.', yn('showCategory')),
       opt('This tablet plays too', 'Turn off to use it as a scoreboard, such as on a TV.', seg(r.hostPlays, [[true, 'On'], [false, 'Off']], v => {
@@ -470,6 +482,11 @@
     const d = dialog(h('div', { class: 'stack' }, h('div', { class: 'row between' }, h('h2', {}, 'Room ' + A.code), iconBtn('x', 'Close', () => d.close(), 'plain')), h('p', { class: 'hint' }, v.locked ? 'The room is locked, so nobody new can join.' : 'Late players can still join with this code.'),
       act(v.paused ? 'Resume the game' : 'Pause the game', 'pause', 'main'), act(v.phase === 'reveal' ? 'Next turn now' : 'Skip this turn', 'skip'), act(v.locked ? 'Unlock the room' : 'Lock the room', 'lock'), act('End game and show scores', 'finish', 'danger')));
   }
+  /* the small drawing on a word card: one or two files from the pics folder */
+  function picture(codes) {
+    const ok = (Array.isArray(codes) ? codes : []).filter(c => /^[\w-]{2,40}$/.test(c)).slice(0, 2); if (!ok.length) return null;
+    return h('span', { class: 'pic' + (ok.length > 1 ? ' two' : '') }, ok.map(c => h('img', { src: 'pics/' + c + '.svg', alt: '', draggable: false, onerror: e => { const box = e.target.parentNode; e.target.remove(); if (box && !box.children.length) box.remove(); } })));
+  }
   function wordSlots(mask) {
     const box = h('div', { class: 'slots', 'aria-label': 'Hidden word, ' + mask.replace(/[^_\p{L}\p{N}]/gu, '').length + ' letters', role: 'img' }); box.style.setProperty('--n', Math.max(8, [...mask].length));
     mask.split(' ').forEach(w => box.append(h('span', {}, [...w].map(c => h('i', { class: c === '_' ? '' : 'shown' }, c === '_' ? '' : c))))); return box;
@@ -490,7 +507,7 @@
       s.n = p.sayN || 0; s.got = p.got; s.pts.textContent = p.score;
       if (A.$seats.children[i] !== s.el) A.$seats.insertBefore(s.el, A.$seats.children[i] || null);
     });
-    if (!reduced) A.seats.forEach((s, id) => { const o = before.get(id); if (!o) return; const r = s.el.getBoundingClientRect(), dx = o.left - r.left, dy = o.top - r.top; if (Math.abs(dx) + Math.abs(dy) > 4) s.el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.3,1.3,.5,1)' }); });
+    if (!reduced) A.seats.forEach((s, id) => { const o = before.get(id); if (!o) return; const r = s.el.getBoundingClientRect(), dx = (o.left - r.left) / zoom, dy = (o.top - r.top) / zoom; if (Math.abs(dx) + Math.abs(dy) > 4) s.el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.3,1.3,.5,1)' }); });
   }
   function updateGame() {
     const v = A.view, me = v.players.find(p => p.id === v.you), dr = v.players.find(p => p.id === v.drawer), mine = v.you !== null && v.you === v.drawer, isHost = A.role === 'host', typed = v.rules.guess === 'type';
@@ -507,13 +524,17 @@
         v.phase === 'draw' ? (mine ? h('div', { class: 'headline' }, v.word) : wordSlots(v.mask)) : h('div', { class: 'headline' }, v.phase === 'pick' ? (mine ? 'Your turn to draw' : name + ' is up next') : 'Next turn in a moment'));
     }
     /* cards over the paper */
-    const key = JSON.stringify([v.phase, v.paused, v.drawer, v.options, v.word, v.players.filter(p => p.online).length < 2, v.result, dface]);
+    const key = JSON.stringify([v.phase, v.paused, v.drawer, v.options, v.pausedBy, v.word, v.players.filter(p => p.online).length < 2, v.result, dface]);
     if (key !== A.key) {
       A.key = key; A.$cover.textContent = ''; A.$cover.className = '';
       const card = (kind, ...k) => { A.$cover.className = 'cover ' + kind; A.$cover.append(h('div', { class: 'card' }, k)); };
-      if (v.paused) card('veil', h('h2', {}, 'Paused'), isHost ? btn('Resume', 'main large', () => send({ t: 'pause' })) : h('p', {}, 'The host will start the clock again.'));
-      else if (v.phase === 'pick' && mine) card('full', h('h2', {}, 'Pick a word to draw'), h('div', { class: 'choices' }, (v.options || []).map((w, i) => btn(w, '', () => send({ t: 'pick', i })))));
-      else if (v.phase === 'pick') card('full', dr && face(dr.id, 'hop'), h('h2', {}, name + ' is picking a word'), v.rules.teams && dr && h('p', {}, me && me.team === dr.team ? 'Your team guesses this one.' : 'The ' + TEAM[dr.team] + ' team guesses this one.'));
+      const pauseBtn = () => h('button', { type: 'button', class: 'btn pausebtn', onclick: () => send({ t: 'pause' }) }, ico(v.paused ? 'play' : 'pause'), v.paused ? 'Start the clock' : 'Pause');
+      if (v.phase === 'pick' && mine && (!v.paused || v.pausedBy === v.you)) card('full picking', h('h2', {}, 'Pick a word to draw'),
+        h('div', { class: 'choices n' + (v.options || []).length }, (v.options || []).map((w, i) => h('button', { type: 'button', class: 'btn', onclick: () => send({ t: 'pick', i }) }, picture(v.pics && v.pics[i]), h('span', {}, w)))),
+        h('div', { class: 'row center' }, pauseBtn(), v.paused && h('p', {}, 'Paused. Take your time.')));
+      else if (v.phase === 'pick' && v.paused && v.pausedBy === v.drawer) card('full', dr && face(dr.id), h('h2', {}, name + ' paused the game'), isHost ? pauseBtn() : h('p', {}, 'It starts again when ' + name + ' picks a word.'));
+      else if (v.paused) card('veil', h('h2', {}, 'Paused'), isHost ? btn('Resume', 'main large', () => send({ t: 'pause' })) : h('p', {}, 'The host will start the clock again.'));
+      else if (v.phase === 'pick') card('full', dr && face(dr.id, 'hop'), h('h2', {}, name + ' is picking a word'), v.rules.teams && dr && h('p', {}, me && me.team === dr.team ? 'Your team guesses this one.' : 'The ' + TEAM[dr.team] + ' team guesses this one.'), isHost && pauseBtn());
       else if (v.phase === 'reveal') { const g = v.result.gains, waiting = v.players.filter(p => p.online).length < 2;
         card('foot', h('p', {}, v.result.why), v.word && h('h2', {}, v.word), Object.keys(g).length ? h('div', { class: 'gains' }, v.players.filter(p => g[p.id]).map(p => h('span', {}, face(p.id), h('b', {}, '+' + g[p.id]), h('span', { class: 'sr' }, ' ' + p.name)))) : h('p', { class: 'hint' }, 'No points this time.'), waiting && h('p', {}, 'Waiting for players to come back.')); }
     }
@@ -521,7 +542,7 @@
     updateSeats(v, dr);
     /* the box under the seats: leave the text field alone while people type */
     const can = p => p.online && p.id !== v.drawer && (!v.rules.teams || p.team === dr.team), drawing = v.phase === 'draw';
-    const mode = !drawing ? 'none' : !typed && (mine || isHost) ? 'got' + v.players.filter(can).map(p => p.id) : typed && guesser ? 'type' : mine ? 'mine' : !typed && guesser ? 'shout' : me && me.got ? 'done' : me ? 'watch' : 'none';
+    const mode = !drawing ? (TV && !v.locked ? 'tv' : 'none') : !typed && (mine || isHost) ? 'got' + v.players.filter(can).map(p => p.id) : typed && guesser ? 'type' : mine ? 'mine' : !typed && guesser ? 'shout' : me && me.got ? 'done' : me ? 'watch' : TV && !v.locked ? 'tv' : 'none';
     if (mode !== A.$say.dataset.mode || !A.$say.dataset.mode) {
       A.$say.dataset.mode = mode; A.$say.textContent = ''; const pass = btn('Pass this turn', 'small', () => send({ t: 'giveup' }));
       if (mode.startsWith('got')) A.$say.append(h('b', {}, 'Who got it?'), h('div', { class: 'gotlist' }, v.players.filter(can).map(p => h('button', { type: 'button', class: 'gotbtn', 'aria-label': p.name + ' got it', onclick: () => send({ t: 'got', id: p.id }) }, face(p.id), h('span', {}, p.name)))), mine ? pass : '');
@@ -529,6 +550,7 @@
         const box = h('input', { class: 'field', placeholder: 'Type your guess', maxLength: 40, autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: false, enterKeyHint: 'send', 'aria-label': 'Your guess' });
         A.$say.append(h('form', { class: 'guessform', onsubmit: e => { e.preventDefault(); if (box.value.trim()) send({ t: 'guess', text: box.value }); box.value = ''; box.focus(); } }, box, h('button', { class: 'btn go' }, 'Guess')));
       } else if (mode === 'mine') A.$say.append(pass);
+      else if (mode === 'tv') A.$say.append(h('div', { class: 'latecode' }, h('span', {}, 'Join with code'), h('b', {}, A.code)));
       else if (mode !== 'none') A.$say.append(h('p', { class: 'tell' }, { shout: 'Shout out your guess!', done: 'You got it! Keep it secret.', watch: 'The other team is guessing.' }[mode]));
     }
     clock();
@@ -536,7 +558,7 @@
   let lastTick;
   function clock() {
     const v = A.view; if (!v || A.screen !== 'game' || !A.$secs) return;
-    const ms = v.paused ? v.left : Math.max(0, A.ends - Date.now()), s = Math.ceil(ms / 1000), full = { pick: 15, draw: v.rules.seconds, reveal: 7 }[v.phase] * 1000;
+    const ms = v.paused ? v.left : Math.max(0, A.ends - Date.now()), s = Math.ceil(ms / 1000), full = { pick: 30, draw: v.rules.seconds, reveal: 7 }[v.phase] * 1000;
     A.$secs.textContent = s; A.$pencil.style.setProperty('--t', Math.min(1, ms / full).toFixed(4));
     const low = v.phase === 'draw' && s <= 10; A.$secs.classList.toggle('low', low); A.$pencil.classList.toggle('low', low && !v.paused);
     if (low && s > 0 && s !== lastTick && !v.paused) sound('tick'); lastTick = s;
@@ -552,11 +574,70 @@
     A.$board = h('section', { class: 'panel stack' }, h('h2', {}, 'Leaderboard'), boardView(false));
     show(h('main', { class: 'results' }, bits, h('section', { class: 'result' }, h('h1', {}, head), h('div', { class: 'podium' }, step(list[1], 2), step(list[0], 1), step(list[2], 3)),
       list.length > 3 && h('ol', { class: 'rest', start: 4 }, list.slice(3).map(p => h('li', {}, h('span', {}, String(place(p))), face(p.id), h('b', { class: 'nm' }, p.name), h('span', { class: 'pts' }, String(p.score))))),
-      A.role === 'host' ? h('div', { class: 'row center' }, btn('Play again', 'go large', () => send({ t: 'start' })), btn('Change words or rules', 'large', () => send({ t: 'lobby' }))) : h('div', { class: 'row center' }, h('p', {}, 'The host can start another game.'), btn('Leave', 'small', leave))), A.$board));
+      A.role === 'host' ? h('div', { class: 'row center' }, btn('Play again', 'go large', () => send({ t: 'start' })), btn('Change words or rules', 'large', () => send({ t: 'lobby' }))) : h('div', { class: 'row center' }, h('p', {}, 'The host can start another game.'), !TV && btn('Leave', 'small', leave))), A.$board));
+  }
+
+  /* ---------- TV display ----------
+     Opened with ?tv on the end of the address. Works with a controller, a remote's arrow keys, a keyboard or a mouse. */
+  const LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ';
+  let tvAct = () => {};
+  function tvScreen() {
+    const bye = store.get('bye', sessionStorage); store.set('bye', null, sessionStorage);
+    const start = (location.hash.slice(1).toUpperCase() || store.get('tvcode') || '').split('').filter(c => LETTERS.includes(c)).slice(0, 4);
+    const code = [0, 1, 2, 3].map(i => start[i] || 'A'); let at = 0;
+    const connect = () => join(code.join(''), 'TV');
+    const turn = (i, d) => { at = i; code[i] = LETTERS[(LETTERS.indexOf(code[i]) + d + LETTERS.length) % LETTERS.length]; draw(); };
+    const dials = h('div', { class: 'dials' }), go = btn('Show the game', 'go large', connect); go.tabIndex = -1;
+    function draw() {
+      dials.replaceChildren(...code.map((c, i) => h('div', { class: 'dial' + (i === at ? ' on' : '') },
+        h('button', { type: 'button', tabIndex: -1, 'aria-label': 'Letter ' + (i + 1) + ' back', onclick: () => turn(i, -1) }, '▲'), h('b', {}, c), h('button', { type: 'button', tabIndex: -1, 'aria-label': 'Letter ' + (i + 1) + ' forward', onclick: () => turn(i, 1) }, '▼'))));
+      go.classList.toggle('picked', at === 4);
+    }
+    tvAct = k => {
+      if (k === 'left') at = Math.max(0, at - 1); else if (k === 'right') at = Math.min(4, at + 1);
+      else if ((k === 'up' || k === 'down') && at < 4) return turn(at, k === 'up' ? -1 : 1);
+      else if (k === 'down' || k === 'up') return;
+      else if (k === 'ok') { if (at === 4) return connect(); at++; } else if (k === 'back') at = Math.max(0, at - 1);
+      else if (k === 'start') return connect();
+      else if (LETTERS.includes(k) && k.length === 1) { if (at > 3) at = 0; code[at++] = k; }
+      draw();
+    };
+    room(setup.accent); draw();
+    show(h('main', { class: 'tvstart' }, h('h1', {}, setup.title), h('p', {}, 'Enter the room code from the host’s tablet'), bye && h('p', { class: 'panel alert', role: 'alert' }, bye), dials, go,
+      h('div', { class: 'keys' }, h('span', {}, h('kbd', {}, '▲▼'), 'Change letter'), h('span', {}, h('kbd', {}, '◀▶'), 'Move'), h('span', {}, h('kbd', {}, 'A'), 'Next'))));
+  }
+  function buildTvLobby() {
+    const { url, svg } = roomQr(); A.$people = h('section', { class: 'bench', 'aria-label': 'Players' });
+    show(h('main', { class: 'tvlobby' }, h('aside', { class: 'panel' }, svg, h('div', { class: 'roomcode' }, A.code)),
+      h('div', {}, h('h1', {}, 'Come and play!'), h('p', {}, 'Scan the code, or open ', h('b', {}, url.split('#')[0].replace(/^https?:\/\//, '')), ' and type ', h('b', {}, A.code), '.'), A.$people)));
+  }
+  function tvLeave() {
+    if (A.role !== 'player') return;
+    const d = dialog(h('div', { class: 'stack center' }, h('h2', {}, 'Stop showing this room?'), h('div', { class: 'row center' }, btn('Stop (A)', 'main large', () => stop()), btn('Keep watching (B)', 'large', () => d.close()))));
+    const stop = () => { send({ t: 'leave' }); setTimeout(home, 250); }, was = tvAct;
+    tvAct = k => { if (k === 'ok') stop(); else if (k === 'back') d.close(); }; d.addEventListener('close', () => { tvAct = was; });
+  }
+  if (TV) {
+    document.body.classList.add('tv');
+    try { audio = new (window.AudioContext || window.webkitAudioContext)(); audio.resume().catch(() => {}); } catch (_) {}
+    const press = k => { if (audio && audio.state === 'suspended') audio.resume().catch(() => {}); if (A.role === 'player' && k === 'back' && !document.querySelector('dialog')) tvLeave(); else if (!A.role || document.querySelector('dialog')) tvAct(k); };
+    const KEYS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Enter: 'ok', ' ': 'ok', Escape: 'back', Backspace: 'back' };
+    window.addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = KEYS[e.key] || (/^[a-z]$/i.test(e.key) ? e.key.toUpperCase() : null); if (k) { e.preventDefault(); press(k); } });
+    const PADS = { 0: 'ok', 1: 'back', 9: 'start', 12: 'up', 13: 'down', 14: 'left', 15: 'right' }; let held = null, next = 0;
+    setInterval(() => {
+      let k = null;
+      for (const g of navigator.getGamepads ? navigator.getGamepads() : []) {
+        if (!g || k) continue;
+        for (const b in PADS) if (g.buttons[b] && g.buttons[b].pressed) k = PADS[b];
+        const [x, y] = g.axes; if (!k && Math.abs(x) > 0.6) k = x < 0 ? 'left' : 'right'; if (!k && Math.abs(y) > 0.6) k = y < 0 ? 'up' : 'down';
+      }
+      const now = Date.now();
+      if (k !== held) { held = k; next = now + 420; if (k) press(k); } else if ((k === 'up' || k === 'down') && now > next) { next = now + 120; press(k); }
+    }, 30);
   }
 
   window.addEventListener('beforeunload', e => { if (A.role === 'host' && A.view && A.view.phase !== 'lobby' && A.view.phase !== 'end') { e.preventDefault(); e.returnValue = ''; } });
-  window.addEventListener('hashchange', () => { if (!A.role) homeScreen(); });
-  loadSetup().then(() => { theme(setup.accent, setup.title); homeScreen(); });
+  window.addEventListener('hashchange', () => { if (!A.role && !TV) homeScreen(); });
+  loadSetup().then(() => { theme(setup.accent, setup.title); if (TV) tvScreen(); else homeScreen(); });
   window.__app = A;
 })();

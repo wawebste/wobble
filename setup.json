@@ -1,10 +1,12 @@
 {
+  "v": 2,
   "title": "Wobbly Pencil",
   "accent": "#ffcf33",
   "rules": {
     "rounds": 3,
     "seconds": 90,
-    "choices": 3,
+    "choices": 5,
+    "pictures": true,
     "guess": "type",
     "teams": false,
     "hints": true,
