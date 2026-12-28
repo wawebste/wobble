@@ -34,7 +34,7 @@
       this.setup = setup; this.out = out;
       Object.assign(this, {
         players: [], nextId: 1, phase: 'lobby', round: 0, queue: [], drawer: null, word: null, options: [], cat: '',
-        left: 0, paused: false, pausedBy: null, shown: [], result: null, turn: 0, used: [], teamScore: [0, 0], teamTurn: [0, 0], locked: false, hostId: null, banned: [], knownTvs: []
+        left: 0, paused: false, pausedBy: null, shown: [], result: null, turn: 0, used: [], teamScore: [0, 0], teamTurn: [0, 0], locked: false, hostId: null, banned: [], knownTvs: [], gameId: null, artist: ''
       });
       this.viewers = [];   // TVs that only watch: they see what guessers see and have no seat
       this.steps = new Draw.Steps();
@@ -46,7 +46,7 @@
       this.at = Date.now();
     }
     snapshot() {
-      const { setup, out, steps, at, onEnd, viewers, ...data } = this;
+      const { setup, out, steps, at, onEnd, onArt, viewers, ...data } = this;
       return { data, ops: steps.ops };
     }
     get rules() { return this.setup.rules; }
@@ -68,7 +68,7 @@
         word: this.word && (reveal || (mine && this.phase === 'draw')) ? Pics.label(this.word) : null,
         mask: this.phase === 'draw' ? this.mask() : null, options: mine && this.phase === 'pick' ? this.options.map(o => Pics.label(o.w)) : null,
         pics: mine && this.phase === 'pick' && s.rules.pictures ? this.options.map(o => Pics.find(o.w)) : null,
-        result: reveal ? this.result : null, turn: this.turn
+        result: reveal ? this.result : null, turn: this.turn, game: this.gameId
       };
     }
     mask() { return [...Pics.label(this.word)].map((c, i) => /[\p{L}\p{N}]/u.test(c) && !this.shown.includes(i) ? '_' : c).join(''); }
@@ -122,7 +122,7 @@
       const why = this.problem(); if (why) return why;
       this.players = this.players.filter(p => p.online);
       this.players.forEach(p => { p.score = 0; p.got = false; });
-      this.teamScore = [0, 0]; this.teamTurn = [0, 0]; this.round = 0; this.queue = []; this.turn = 0; this.paused = false;
+      this.teamScore = [0, 0]; this.teamTurn = [0, 0]; this.round = 0; this.queue = []; this.turn = 0; this.paused = false; this.gameId = Date.now().toString(36);
       this.nextTurn(); return null;
     }
     fillQueue() {
@@ -142,7 +142,7 @@
       const n = this.rules.choices; let pool = this.words().filter(o => !this.used.includes(o.w));
       if (pool.length < n) { this.used = []; pool = this.words(); }
       this.options = shuffle(pool).slice(0, n);
-      this.drawer = id; this.word = null; this.cat = ''; this.result = null; this.shown = []; this.gains = {};
+      this.drawer = id; this.artist = this.player(id).name; this.word = null; this.cat = ''; this.result = null; this.shown = []; this.gains = {};
       this.players.forEach(p => { p.got = false; p.said = ''; }); this.turn++;
       this.steps = new Draw.Steps(); this.everyone(i => this.canvas(i));
       if (this.options.length === 1) return this.pick(0);
@@ -169,13 +169,18 @@
       if (this.phase !== 'draw' || this.rules.teams || !this.player(this.drawer)) return;
       if (this.players.some(p => p.got) && !this.players.some(p => this.canGuess(p))) this.endTurn('Everyone got it!');
     }
+    /* hand a finished drawing over to be kept for the winner screen (blank pages are skipped) */
+    keepArt() {
+      this.steps.finish(); const ops = this.steps.ops;
+      if (this.phase === 'draw' && ops.length && ops[ops.length - 1].k !== 'clear' && this.onArt) this.onArt({ g: this.gameId, n: this.turn, by: this.artist, word: Pics.label(this.word) });
+    }
     endTurn(why) {
-      this.steps.finish();
+      this.keepArt();
       this.result = { why, gains: this.gains || {} };
       this.phase = 'reveal'; this.setClock(REVEAL_SECONDS); this.push();
       this.everyone(id => this.out(id, { t: 'sound', name: Object.keys(this.result.gains).length ? 'win' : 'end' }));
     }
-    finish() { const live = this.phase !== 'end'; this.phase = 'end'; this.drawer = null; this.word = null; this.left = 0; this.paused = false; if (live && this.onEnd) this.onEnd(); this.push(); }
+    finish() { const live = this.phase !== 'end'; this.keepArt(); this.phase = 'end'; this.drawer = null; this.word = null; this.left = 0; this.paused = false; if (live && this.onEnd) this.onEnd(); this.push(); }
     /* everyone who shares first place */
     winners() {
       const [a, b] = this.teamScore, top = Math.max(0, ...this.players.map(p => p.score));

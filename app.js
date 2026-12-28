@@ -100,7 +100,7 @@
   const newCode = () => Array.from({ length: 4 }, () => 'ABCDEFGHJKMNPQRSTUVWXYZ'[Math.floor(Math.random() * 23)]).join('');
   const token = (() => { let t = store.get('token', sessionStorage); if (!t) { t = Math.random().toString(36).slice(2) + Date.now().toString(36); store.set('token', t, sessionStorage); } return t; })();
 
-  const A = { role: null, view: null, code: null, game: null, faces: {}, conns: new Map(), pad: null, screen: null };
+  const A = { role: null, view: null, code: null, game: null, faces: {}, conns: new Map(), art: [], pad: null, screen: null };
   const send = m => { if (A.role === 'host') A.game.handle(A.game.hostId, m, true); else if (A.conn && A.conn.open) A.conn.send(m); };
   function netbar(text) { let b = document.querySelector('.netbar'); if (!text) { if (b) b.remove(); return; } if (!b) { b = h('div', { class: 'netbar', role: 'alert' }); document.body.append(b); } b.textContent = text; }
 
@@ -110,7 +110,7 @@
     A.hostName = saved ? saved.name : name;
     if (!saved && setup.rules.hostPlays) A.game.hostId = A.game.join(token, name, myFace()).player.id;
     if (saved && A.game.hostId) A.game.player(A.game.hostId).token = token;
-    A.game.onEnd = recordGame; keepAwake(); openRoom(!!saved);
+    A.game.onEnd = recordGame; A.game.onArt = keepArt; if (saved) ((store.get('art') || {}).list || []).forEach(addArt); keepAwake(); openRoom(!!saved);
     A.game.faces(); A.game.push(); A.game.canvas(A.game.hostId);
     let n = 0;
     setInterval(() => {
@@ -131,7 +131,7 @@
         const r = m.view ? A.game.watch(String(m.token)) : A.game.join(String(m.token), m.name, m.av);
         if (r.error) { c.send({ t: 'refused', text: r.error }); setTimeout(() => c.close(), 500); return; }
         const old = A.conns.get(r.player.id); c.pid = r.player.id; A.conns.set(c.pid, c); if (old && old !== c) old.close();
-        A.game.faces(); shareBoard(c.pid); A.game.push(); A.game.canvas(c.pid);
+        A.game.faces(); shareBoard(c.pid); A.game.push(); A.game.canvas(c.pid); catchUpArt(c, m.have);
       } else if (c.pid && A.conns.get(c.pid) === c) {
         if (m.t === 'leave') { A.conns.delete(c.pid); if (A.game.phase === 'lobby' && A.game.player(c.pid)) A.game.remove(c.pid); else A.game.offline(c.pid); }
         else if (m.t !== 'hb') A.game.handle(c.pid, m, false);
@@ -179,7 +179,7 @@
       A.conn = c; A.heard = Date.now(); clearTimeout(A.backup); A.viaRelay = !!c.relay; if (!c.relay && A.stopRelay) A.stopRelay();
       c.on('data', m => { if (A.conn === c) { A.heard = Date.now(); clearTimeout(A.slow); receive(m); } });
       c.on('close', () => { if (A.conn === c) retry(name); });
-      c.send({ t: 'join', token, name, view: TV, av: TV ? null : myFace() });
+      c.send({ t: 'join', token, name, view: TV, av: TV ? null : myFace(), have: A.art.map(a => a.g + a.n) });
     };
     const backup = () => { if (mine() && !A.conn && !A.stopRelay && Relay.usable()) A.stopRelay = Relay.reach(roomId(A.code), use); };
     clearTimeout(A.backup); A.backup = setTimeout(backup, A.viaRelay ? 0 : 5000);
@@ -207,6 +207,7 @@
     else if (m.t === 'canvas') { A.steps = m; if (A.pad && A.screen === 'game') A.pad.load(JSON.parse(JSON.stringify(m.ops)), m.live && JSON.parse(JSON.stringify(m.live))); else A.pending = JSON.parse(JSON.stringify(m)); }
     else if (m.t === 'draw') { if (A.pad && A.screen === 'game') A.pad.apply(JSON.parse(JSON.stringify(m.d))); }
     else if (m.t === 'hb') A.ends = Date.now() + m.left;
+    else if (m.t === 'art') addArt(m.a);
     else if (m.t === 'note') { toast(m.text); if (m.sound) sound(m.sound); }
     else if (m.t === 'sound') sound(m.name);
     else if (m.t === 'refused') home(m.text);
@@ -306,6 +307,46 @@
   }
   function boardDialog() { const d = dialog(h('div', { class: 'stack' }, h('div', { class: 'row between' }, h('h2', {}, 'Leaderboard'), iconBtn('x', 'Close', () => d.close(), 'plain')), boardView(!A.role || A.role === 'host'))); d.classList.add('mid'); }
 
+  /* ---------- drawings from this game ----------
+     The host turns each finished drawing into a small picture { g: game, n: turn, by, word, img } and sends it round.
+     They scroll past on the winner screen until the next game starts. */
+  function addArt(a) {
+    if (!a || typeof a !== 'object' || typeof a.g !== 'string' || !Number.isInteger(a.n) || !/^data:image\/jpeg;base64,[\w+/=]+$/.test(a.img)) return;
+    if (A.art.length && A.art[0].g !== a.g) A.art = [];
+    if (A.art.some(b => b.n === a.n)) return;
+    A.art.push({ g: a.g, n: a.n, by: String(a.by).slice(0, 18), word: String(a.word).slice(0, 40), img: a.img }); A.art.sort((x, y) => x.n - y.n);
+    if (A.screen === 'end') { clearTimeout(A.reelSoon); A.reelSoon = setTimeout(() => { if (A.screen === 'end') fillReel(); }, 400); }
+  }
+  function keepArt(info) {
+    if (!A.pad) return;
+    const a = { ...info, img: A.pad.picture() }; addArt(a);
+    for (const c of A.conns.values()) if (c.open) c.send({ t: 'art', a });
+    // The copy for "Resume it" has a size limit so it can't crowd out the saved room. The newest drawings win.
+    let room = 2e6; store.set('art', { list: [...A.art].reverse().filter(x => (room -= x.img.length) > 0).reverse() });
+  }
+  /* Someone who joins late or reconnects gets the drawings they missed, a few at a time so the game keeps moving. */
+  function catchUpArt(c, have) {
+    const list = A.art.filter(a => a.g === A.game.gameId && !(Array.isArray(have) && have.includes(a.g + a.n)));
+    const next = () => { if (!list.length || !c.open) return; c.send({ t: 'art', a: list.shift() }); setTimeout(next, c.relay ? 150 : 30); }; next();
+  }
+  function showArt(a) {
+    const d = dialog(h('div', { class: 'stack center' }, h('img', { class: 'bigart', src: a.img, alt: 'Drawing of ' + a.word }), h('h2', {}, a.word), h('p', {}, 'Drawn by ' + a.by), btn('Close', 'main', () => d.close())));
+    d.classList.add('mid'); A.$reel.classList.add('hold'); d.addEventListener('close', () => A.$reel.classList.remove('hold'));
+  }
+  function fillReel() {
+    const list = A.art.filter(a => a.g === A.view.game), reel = A.$reel; reel.hidden = !list.length; if (!list.length) return;
+    const set = copy => h('div', { class: 'reelset', 'aria-hidden': copy ? 'true' : null }, list.map(a => h('button', { type: 'button', class: 'art', tabIndex: copy || TV ? -1 : 0, 'aria-label': a.word + ', drawn by ' + a.by, onclick: () => showArt(a) }, h('img', { src: a.img, alt: '' }), h('b', {}, a.word), h('span', {}, a.by))));
+    const first = set(false), belt = h('div', { class: 'belt' }, first); reel.replaceChildren(belt);
+    if (reduced) return;   // stays still and can be swiped instead
+    // Enough drawings to fill the screen: loop without a gap. Only a few: they cross from one side to the other.
+    const w = first.offsetWidth, wide = reel.clientWidth, loop = w >= wide;
+    if (loop) belt.append(set(true));
+    belt.style.setProperty('--from', loop ? '0px' : wide + 'px'); belt.style.setProperty('--to', -w + 'px'); belt.style.animationDuration = (loop ? w : w + wide) / 70 + 's';
+    if (!loop) belt.style.animationDelay = -wide * 0.4 / 70 + 's';   // the first one is already on screen
+    A.reelWide = wide;
+  }
+  window.addEventListener('resize', () => { if (A.screen === 'end' && A.$reel.clientWidth !== A.reelWide) { clearTimeout(A.reelSoon); A.reelSoon = setTimeout(() => { if (A.screen === 'end') fillReel(); }, 200); } });
+
   /* ---------- screens ---------- */
   function homeScreen() {
     const code0 = location.hash.slice(1).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4), saved = store.get('room'), bye = store.get('bye', sessionStorage); store.set('bye', null, sessionStorage);
@@ -321,7 +362,7 @@
       h('header', { class: 'hero' }, h('h1', { class: setup.title.length > 16 ? 'long' : '' }, setup.title), line, h('p', {}, 'One person draws. Everyone else guesses.')),
       h('div', { class: 'stack' },
         bye && h('div', { class: 'panel alert', role: 'alert' }, bye),
-        saved && Date.now() - saved.when < 3 * 3600e3 && h('div', { class: 'panel row between' }, h('div', { class: 'grow' }, h('b', {}, 'You were hosting room ' + saved.code), h('div', { class: 'hint' }, 'Scores and drawings are still on this tablet.')), h('div', { class: 'row' }, btn('Forget it', 'small', () => { store.del('room'); homeScreen(); }), btn('Resume it', 'small main', () => host(saved.name, saved)))),
+        saved && Date.now() - saved.when < 3 * 3600e3 && h('div', { class: 'panel row between' }, h('div', { class: 'grow' }, h('b', {}, 'You were hosting room ' + saved.code), h('div', { class: 'hint' }, 'Scores and drawings are still on this tablet.')), h('div', { class: 'row' }, btn('Forget it', 'small', () => { store.del('room'); store.del('art'); homeScreen(); }), btn('Resume it', 'small main', () => host(saved.name, saved)))),
         h('section', { class: 'panel stack' }, h('div', { class: 'mewrap' }, me, h('label', { class: 'lbl grow' }, 'Your name', name)),
           h('form', { class: 'joinrow', onsubmit: go }, h('label', { class: 'lbl' }, 'Room code', code), h('button', { class: 'btn go large' }, 'Join')),
           h('div', { class: 'or' }, 'or'),
@@ -582,9 +623,11 @@
     const step = (p, i) => p && h('div', { class: 'step s' + Math.min(3, place(p)) + ' o' + i }, face(p.id), h('b', { class: 'nm' }, p.name), h('div', { class: 'block' }, h('span', {}, String(p.score)), h('small', {}, p.score === 1 ? 'point' : 'points')));
     const bits = h('div', { class: 'confetti', 'aria-hidden': 'true' }); if (top && !reduced) for (let i = 0; i < 44; i++) bits.append(h('i', { style: { left: Math.random() * 100 + '%', background: Avatar.BACK[i % 9], animationDelay: Math.random() * 1.2 + 's', animationDuration: 2.2 + Math.random() * 1.6 + 's', width: 8 + Math.random() * 8 + 'px' } }));
     A.$board = h('section', { class: 'panel stack' }, h('h2', {}, 'Leaderboard'), boardView(false));
+    A.$reel = h('section', { class: 'reel', 'aria-label': 'Drawings from this game', hidden: true });
     show(h('main', { class: 'results' }, bits, h('section', { class: 'result' }, h('h1', {}, head), h('div', { class: 'podium' }, step(list[1], 2), step(list[0], 1), step(list[2], 3)),
       list.length > 3 && h('ol', { class: 'rest', start: 4 }, list.slice(3).map(p => h('li', {}, h('span', {}, String(place(p))), face(p.id), h('b', { class: 'nm' }, p.name), h('span', { class: 'pts' }, String(p.score))))),
-      A.role === 'host' ? h('div', { class: 'row center' }, btn('Play again', 'go large', () => send({ t: 'start' })), btn('Change words or rules', 'large', () => send({ t: 'lobby' }))) : h('div', { class: 'row center' }, h('p', {}, 'The host can start another game.'), !TV && btn('Leave', 'small', leave))), A.$board));
+      A.role === 'host' ? h('div', { class: 'row center' }, btn('Play again', 'go large', () => send({ t: 'start' })), btn('Change words or rules', 'large', () => send({ t: 'lobby' }))) : h('div', { class: 'row center' }, h('p', {}, 'The host can start another game.'), !TV && btn('Leave', 'small', leave))), A.$reel, A.$board));
+    fillReel();
   }
 
   /* ---------- TV display ----------
