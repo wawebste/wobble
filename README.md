@@ -27,6 +27,10 @@ Keep the game open and in front on the host's tablet, because it runs the clock 
 
 Tap the face on the home screen, or your own face in the lobby, to change it. Pick a head, eyes, mouth, hair or hat, extras and background, or draw on it with **Draw on it**. **Start from blank** there gives you an empty square to draw your own from scratch. Each tablet remembers its avatar. During the game, the whole screen takes the background color of whoever is drawing.
 
+## Drawings on the winner screen
+
+The game keeps every drawing, and they all scroll across the winner screen with the word and who drew it. Tap one on a tablet to see it bigger. They stay until the next game starts. Blank pages are skipped.
+
 ## Leaderboard
 
 Every finished game adds to the leaderboard: wins, total points, best game and games played, for all time or just today. A game where nobody scores isn't counted. People are matched by name, so use the same name each time.

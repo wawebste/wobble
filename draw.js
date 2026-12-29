@@ -240,6 +240,17 @@
       for (let i = from; i < ops.length; i++) paint(this.g, ops[i]);
       if (this.steps.live) { this.st = { i: 0 }; paintStroke(this.g, this.steps.live, this.st, false); }
     }
+    /* a small JPEG of the page as it looks now, paper included */
+    picture(w = 560) {
+      const c = document.createElement('canvas'), g = c.getContext('2d'), hgt = c.height = w * H / W, k = this.kit; c.width = w;
+      g.fillStyle = k.paperColor; g.fillRect(0, 0, w, hgt); g.fillStyle = luma(k.paperColor) > 128 ? 'rgba(30,90,140,.2)' : 'rgba(255,255,255,.17)';
+      const sx = w / 20, sy = hgt / 15, line = hgt / 12;
+      if (k.paper === 'lines') for (let i = 1; i < 12; i++) g.fillRect(0, i * line, w, 1);
+      if (k.paper === 'grid') { for (let i = 1; i < 20; i++) g.fillRect(i * sx, 0, 1, hgt); for (let i = 1; i < 15; i++) g.fillRect(0, i * sy, w, 1); }
+      if (k.paper === 'dots') for (let x = 0; x < 20; x++) for (let y = 0; y < 15; y++) { g.beginPath(); g.arc((x + 0.5) * sx, (y + 0.5) * sy, 1.5, 0, 7); g.fill(); }
+      g.imageSmoothingQuality = 'high'; g.drawImage(this.cv, 0, 0, w, hgt);
+      return c.toDataURL('image/jpeg', 0.82);
+    }
     listen() {
       const t = this.top;
       const at = e => { const r = t.getBoundingClientRect(); return [Math.round((e.clientX - r.left) / r.width * W), Math.round((e.clientY - r.top) / r.height * H)]; };
