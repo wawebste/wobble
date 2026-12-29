@@ -65,7 +65,7 @@ To remove it, run the same command with ` -s -- --remove` added after `bash`.
 
 Most things are in the host's screen: word lists, tools, colors, brush sizes, paper, stamps, game name, room color and rules. Changes save on that tablet.
 
-To make them the default for every tablet, open **Save and share**, tap **Download setup.json**, and upload that file to the repository over the old one. A tablet that already has its own saved changes keeps them until you tap **Go back to the site's setup** there.
+To make them the default for every tablet, open **Save and share**, tap **Download setup.json**, and upload that file to the repository over the old one. New word lists you add there show up on every tablet the next time it opens the site. Otherwise, a tablet that already has its own saved changes keeps them until you tap **Go back to the site's setup** there.
 
 You can also edit `setup.json` by hand. Write `couch|sofa` to accept either answer; the first one is shown to the drawer.
 
