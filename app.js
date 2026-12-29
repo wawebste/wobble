@@ -82,11 +82,22 @@
       categories: (Array.isArray(s.categories) ? s.categories : FALLBACK.categories).filter(c => c && c.name).map(c => ({ name: String(c.name).slice(0, 40), on: c.on !== false, words: parseWords((Array.isArray(c.words) ? c.words : []).join('\n')) }))
     };
   }
+  const FIRST_LISTS = ['Easy pictures', 'Animals', 'Food and drink', 'Around the house', 'Actions', 'Places', 'Jobs', 'Things that go', 'Winter holidays', 'Tricky ones'];   // what the site had before it remembered this
   let siteSetup, setup;
   async function loadSetup() {
-    try { siteSetup = cleanSetup(await (await fetch('setup.json', { cache: 'no-cache' })).json()); }
+    let loaded = false;
+    try { siteSetup = cleanSetup(await (await fetch('setup.json', { cache: 'no-cache' })).json()); loaded = true; }
     catch (e) { siteSetup = cleanSetup(FALLBACK); console.warn('setup.json could not be read, using a tiny starter list.', e); toast('setup.json could not be read, so a small starter list is loaded.'); }
     const mine = store.get('setup'); setup = mine ? cleanSetup(mine) : JSON.parse(JSON.stringify(siteSetup));
+    /* A tablet with its own saved lists still gets lists added to setup.json later, once each, so deleting one sticks. */
+    if (loaded) {
+      const names = siteSetup.categories.map(c => c.name), known = store.get('known') || FIRST_LISTS;
+      if (mine) {
+        const fresh = siteSetup.categories.filter(c => !known.includes(c.name) && !setup.categories.some(m => m.name.toLowerCase() === c.name.toLowerCase()));
+        if (fresh.length) { setup.categories.unshift(...JSON.parse(JSON.stringify(fresh))); store.set('setup', setup); }
+      }
+      store.set('known', [...new Set([...known, ...names])]);
+    }
   }
   function theme(accent, title) {
     const s = document.documentElement.style; s.setProperty('--accent', accent); s.setProperty('--on-accent', luma(accent) > 120 ? '#1c1f4a' : '#ffffff'); document.title = title;
